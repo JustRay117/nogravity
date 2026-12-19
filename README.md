@@ -10,7 +10,7 @@ Run `/init-agent-setup` in any new or uninitialized repository to scaffold proje
 
 Heavy agent frameworks often chew through context windows with huge rule catalogs or multiply quota burn by spawning subagents on every task. **`nogravity`** takes the opposite approach—minimal always-on weight with high-signal guardrails:
 
-- **Weightless always-on footprint:** The 3 core rules total **6,464 bytes (~6.5 KB / ~1.7k–1.8k tokens)**; adding both optional rules brings it to **8,689 bytes (~8.7 KB / ~2.3k–2.5k tokens)**—roughly 9–13% of Antigravity's 20,000-token `always_on` budget, sitting cleanly in prompt cache after turn 1.
+- **Weightless always-on footprint:** The 3 core rules total **~6.5 KB (~1.7k–1.8k tokens)**; adding both optional rules brings it to **~8.7 KB (~2.3k–2.5k tokens)**—roughly 9–13% of Antigravity's 20,000-token `always_on` budget, sitting cleanly in prompt cache after turn 1.
 - **Zero opt-in leaks:** Global rules stay silent in untouched or third-party repositories. They never auto-create `HANDOVER.md` or `.agents/skills/` unless a repo is already initialized (or you explicitly ask).
 - **Verified before claiming "done":** `verification.md` requires fresh, observed command output *after* the final edit—catching stale passes, forbidding raw passing log dumps, skipping pure prose edits, and stating explicitly whenever something could not be verified.
 - **Shared-repo etiquette:** Detects multi-contributor/multi-branch repos upfront in a single pass, offering a personal local-only `.git/info/exclude` mode (plus thin `GEMINI.md` wrapping when `AGENTS.md` already exists).
@@ -85,13 +85,26 @@ cd nogravity
 ./install.sh --all
 ```
 
-**Want `git pull` upgrades?** Clone without `--depth 1` (or fetch tags) and install with `--symlink`:
+**Want `git pull` upgrades?** Clone `main` (without `--branch`, which leaves a detached `HEAD`) and install with `--symlink`:
 
 ```bash
+git clone https://github.com/JustRay117/nogravity.git
+cd nogravity
 ./install.sh --symlink
+# Later, to update:
+git pull
 ```
 
+*(If you cloned a pinned tag instead, upgrade via `git fetch --tags && git checkout <tag>`.)*
+
 `install.sh` skips differing files by default (pass `--force` only after reviewing) and records the installed version in `~/.gemini/config/.nogravity-version`.
+
+**Uninstall:** preview or remove unmodified files/symlinks installed from this checkout (modified files are skipped unless `--force` is passed):
+
+```bash
+./install.sh --uninstall --dry-run
+./install.sh --uninstall
+```
 
 ### Option 2: Copy manually to `~/.gemini/config/`
 
@@ -124,7 +137,7 @@ cp config/rules/git-commands.md ~/.gemini/config/rules/
 
 Give `ANTIGRAVITY-INIT-SETUP.md` to Antigravity and paste:
 
-> Read `ANTIGRAVITY-INIT-SETUP.md` and create all 6 files from Section 6 at their exact paths under `~/.gemini/config/`. Do not overwrite existing files without asking. Ask me whether to include `graphify.md` (optional, ~0.9 KB no-op without `graphify-out/graph.json`) and `git-commands.md` (only needed when the terminal sandbox mounts `.git/` read-only or blocks network access).
+> Read `ANTIGRAVITY-INIT-SETUP.md` and create the 4 core files (3 rules + `SKILL.md`) from Section 6 at their exact paths under `~/.gemini/config/`. Do not overwrite existing files without asking. Ask me first whether to also include the 2 optional rules (`graphify.md`, a ~0.9 KB no-op without `graphify-out/graph.json`, and `git-commands.md`, only needed when the terminal sandbox mounts `.git/` read-only or blocks network access).
 
 ---
 

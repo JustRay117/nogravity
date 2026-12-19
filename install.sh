@@ -9,6 +9,7 @@ TARGET_DIR="${HOME}/.gemini/config"
 WITH_GRAPHIFY=0
 WITH_GIT_COMMANDS=0
 USE_SYMLINK=0
+UNINSTALL=0
 DRY_RUN=0
 FORCE=0
 
@@ -24,9 +25,10 @@ Options:
   --with-git-commands  Also install rules/git-commands.md (for RO .git/ sandboxes)
   --all                Install both optional rules
   --symlink            Symlink files to this checkout (updates via git pull)
+  --uninstall          Remove nogravity files/symlinks installed from this checkout
   --dry-run            Show what would be done without modifying anything
-  --force              Overwrite existing files or differing symlinks
-  --target DIR         Install into DIR instead of ~/.gemini/config
+  --force              Overwrite existing files on install, or remove modified files on uninstall
+  --target DIR         Install/uninstall in DIR instead of ~/.gemini/config
   -h, --help           Show this help message
 EOF
 }
@@ -40,6 +42,7 @@ while [ $# -gt 0 ]; do
       WITH_GIT_COMMANDS=1
       ;;
     --symlink) USE_SYMLINK=1 ;;
+    --uninstall) UNINSTALL=1 ;;
     --dry-run) DRY_RUN=1 ;;
     --force) FORCE=1 ;;
     --target)
@@ -62,6 +65,68 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+if [ "$UNINSTALL" -eq 1 ]; then
+  ALL_FILES=(
+    "rules/handover.md"
+    "rules/skills-policy.md"
+    "rules/verification.md"
+    "rules/graphify.md"
+    "rules/git-commands.md"
+    "skills/init-agent-setup/SKILL.md"
+  )
+  removed=0
+  skipped=0
+  absent=0
+
+  for rel in "${ALL_FILES[@]}"; do
+    src="${SCRIPT_DIR}/config/${rel}"
+    dst="${TARGET_DIR}/${rel}"
+
+    if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
+      absent=$((absent + 1))
+      continue
+    fi
+
+    safe_to_remove=0
+    if [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then
+      safe_to_remove=1
+    elif [ -f "$dst" ] && [ ! -L "$dst" ] && [ -f "$src" ] && cmp -s "$src" "$dst"; then
+      safe_to_remove=1
+    fi
+
+    if [ "$safe_to_remove" -eq 0 ] && [ "$FORCE" -eq 0 ]; then
+      echo "SKIP     $rel (modified or not installed from this checkout; use --force to remove)"
+      skipped=$((skipped + 1))
+      continue
+    fi
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+      echo "DRY-RUN  REMOVE $dst"
+    else
+      rm -f "$dst"
+      echo "REMOVE   $dst"
+    fi
+    removed=$((removed + 1))
+  done
+
+  if [ "$DRY_RUN" -eq 0 ]; then
+    rmdir "${TARGET_DIR}/skills/init-agent-setup" 2>/dev/null || true
+    if [ "$skipped" -eq 0 ] && [ -f "${TARGET_DIR}/.nogravity-version" ]; then
+      rm -f "${TARGET_DIR}/.nogravity-version"
+      echo "REMOVE   ${TARGET_DIR}/.nogravity-version"
+    fi
+  fi
+
+  echo
+  mode="uninstall"
+  [ "$DRY_RUN" -eq 1 ] && mode="uninstall, dry-run"
+  echo "Done ($mode): ${removed} removed, ${skipped} skipped, ${absent} not present."
+  if [ "$skipped" -gt 0 ]; then
+    echo "Review skipped files before re-running with --force."
+  fi
+  exit 0
+fi
 
 FILES=(
   "rules/handover.md"
