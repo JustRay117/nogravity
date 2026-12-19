@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="ng-grad" x1="18" y1="18" x2="110" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="64" cy="64" rx="46" ry="20" transform="rotate(-28 64 64)" stroke="url(#ng-grad)" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="64" cy="56" r="14" fill="url(#ng-grad)"/>
+  <circle cx="96" cy="40" r="5.5" fill="#38BDF8"/>
+  <path d="M52 86 L64 74 L76 86" stroke="url(#ng-grad)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

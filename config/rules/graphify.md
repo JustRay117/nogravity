@@ -5,7 +5,7 @@ description: Query graphify-out/graph.json before grepping or reading large sour
 
 # Code Navigation (Graphify)
 
-When `graphify-out/graph.json` exists in the workspace root:
+When `graphify-out/graph.json` exists in the workspace root (note: `graphify-out/` is typically gitignored, so check directly rather than relying on gitignore-filtered file listings):
 
 - Before searching or reading large source files, query the graph first:
   `graphify def NAME`, `graphify callers NAME`, `graphify callees NAME`, `graphify chain A B`, `graphify outline FILE`, or `graphify query "<question>"`.

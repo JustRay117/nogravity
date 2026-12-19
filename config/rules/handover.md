@@ -5,11 +5,12 @@ description: Session handover rule — read HANDOVER.md at the start of a new ch
 
 # Session Handover Rule
 
-Maintain a single concise handover file at `HANDOVER.md` (repo root — committed on solo repos, or gitignored on multi-contributor/multi-branch repos to avoid merge conflicts; never include secrets). Keep it under ~150 lines; **update in place** rather than appending logs.
+Maintain a single concise handover file at `HANDOVER.md` (repo root — committed on solo repos, or ignored via `.gitignore` or `.git/info/exclude` on multi-contributor/multi-branch repos to avoid merge conflicts; never include secrets). Keep it under ~150 lines; **update in place** rather than appending logs.
 
 ## When to read
-- At the start of a new chat (or when picking up prior work), read `HANDOVER.md` if it exists before asking the user where things stand.
-- If inside a git work tree (`git rev-parse --is-inside-work-tree`), check staleness before trusting `HANDOVER.md`: when `HANDOVER.md` is tracked and clean, compare `git log -n 1 --format=%h -- HANDOVER.md` against `HEAD` and `git status` — treat commits *after* that commit or uncommitted edits to non-handover files as newer (if `HANDOVER.md` is untracked, gitignored, or has uncommitted modifications in `git status`, compare its Header hash/timestamp against `HEAD` and `git status` instead). On a brand-new repo with no commits yet, `git log` fails — record `"no commits yet"`. Outside a git repo, skip git checks.
+- When starting or resuming project work in a new chat, read `HANDOVER.md` if it exists before asking the user where things stand (skip for pure Q&A unrelated to current repo state).
+- Inside a git work tree (`git rev-parse --is-inside-work-tree`), check staleness before trusting it: if `HANDOVER.md` is tracked and clean, compare `git log -n 1 --format=%h -- HANDOVER.md` against `HEAD` and `git status` (newer commits or uncommitted non-handover edits take precedence).
+- If `HANDOVER.md` is untracked, ignored, or modified, compare its Header commit/timestamp against `HEAD` and `git status` instead. Outside a git repo, skip git checks.
 
 ## When to update
 - **Only** update `HANDOVER.md` when it already exists (or the user explicitly asks to create it) — never auto-create `HANDOVER.md` in an uninitialized or third-party repo.

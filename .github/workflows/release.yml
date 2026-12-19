@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   release:
-    name: Validate, package, and release
+    name: Validate, test, package, and release
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -51,18 +51,98 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
 
-      - name: Validate rules, skills, installer, and monolith sync
+      - name: Validate rules, skills, plugin, installers, hooks, and 3-way sync
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
           bash -n install.sh
           test -x install.sh || { echo "::error::install.sh must be executable"; exit 1; }
+          node --test tests/hooks.test.mjs
           python3 - <<'PY'
-          import glob, os, pathlib, re, sys
+          import glob, json, os, pathlib, re, sys
 
           RULE_BYTE_CAP = 24000
+          ALLOWED_PLUGIN_KEYS = {
+              "name",
+              "displayName",
+              "version",
+              "description",
+              "logo",
+              "suggestedPrompts",
+              "author",
+              "homepage",
+              "repository",
+              "disabled",
+          }
+          CORE_RULES = ("handover.md", "skills-policy.md", "verification.md")
           errors = []
 
-          if b"\r\n" in pathlib.Path("install.sh").read_bytes():
-              errors.append("install.sh: contains CRLF line endings")
+          lf_paths = (
+              ["install.sh", "install.ps1", ".gitattributes", "plugin.json", "hooks.json", "assets/logo.svg", "README.md", "ANTIGRAVITY-INIT-SETUP.md"]
+              + sorted(glob.glob("hooks/*.mjs"))
+              + sorted(glob.glob("tests/*.mjs"))
+              + sorted(glob.glob("rules/*.md"))
+              + sorted(glob.glob("skills/*/SKILL.md"))
+              + sorted(glob.glob("config/rules/*.md"))
+              + sorted(glob.glob("config/skills/*/SKILL.md"))
+          )
+          for rel in lf_paths:
+              p = pathlib.Path(rel)
+              if not p.is_file():
+                  errors.append(f"Missing expected file: {rel}")
+                  continue
+              if b"\r\n" in p.read_bytes():
+                  errors.append(f"{rel}: contains CRLF line endings")
+
+          # Windows PowerShell 5.1 parses BOM-less UTF-8 as Windows-1252; keep install.ps1 pure 7-bit ASCII.
+          ps1_raw = pathlib.Path("install.ps1").read_bytes()
+          if any(b > 127 for b in ps1_raw):
+              errors.append("install.ps1: contains non-ASCII bytes (breaks PowerShell 5.1 without BOM)")
+
+          # Validate plugin.json
+          try:
+              plugin = json.loads(pathlib.Path("plugin.json").read_text(encoding="utf-8"))
+              unknown = set(plugin.keys()) - ALLOWED_PLUGIN_KEYS
+              if unknown:
+                  errors.append(f"plugin.json: unknown top-level keys: {sorted(unknown)}")
+              if not plugin.get("name"):
+                  errors.append("plugin.json: missing 'name'")
+              logo = plugin.get("logo")
+              if logo and not pathlib.Path(logo).is_file():
+                  errors.append(f"plugin.json: logo path not found: {logo}")
+              is_tag_push = os.environ.get("IS_TAG_PUSH") == "true"
+              tag = os.environ.get("TAG", "")
+              if is_tag_push and tag.startswith("v"):
+                  expected_ver = tag[1:]
+                  if plugin.get("version") != expected_ver:
+                      errors.append(
+                          f"plugin.json: version '{plugin.get('version')}' does not match tag '{tag}' (expected '{expected_ver}')"
+                      )
+          except Exception as exc:
+              errors.append(f"plugin.json: invalid JSON ({exc})")
+
+          # Validate hooks.json and referenced scripts
+          try:
+              hooks = json.loads(pathlib.Path("hooks.json").read_text(encoding="utf-8"))
+              if not isinstance(hooks, dict) or not hooks:
+                  errors.append("hooks.json: must be a non-empty JSON object")
+              else:
+                  for hook_name, spec in hooks.items():
+                      for evt in ("PreToolUse", "PostToolUse"):
+                          for group in spec.get(evt, []):
+                              for h in group.get("hooks", []):
+                                  cmd = h.get("command", "")
+                                  m = re.match(r"^node\s+(\S+)", cmd)
+                                  if m and not pathlib.Path(m.group(1)).is_file():
+                                      errors.append(f"hooks.json ({hook_name}.{evt}): missing script {m.group(1)}")
+                      for evt in ("SessionStart", "PreInvocation", "PostInvocation", "Stop"):
+                          for h in spec.get(evt, []):
+                              cmd = h.get("command", "")
+                              m = re.match(r"^node\s+(\S+)", cmd)
+                              if m and not pathlib.Path(m.group(1)).is_file():
+                                  errors.append(f"hooks.json ({hook_name}.{evt}): missing script {m.group(1)}")
+          except Exception as exc:
+              errors.append(f"hooks.json: invalid JSON ({exc})")
 
           rules = sorted(glob.glob("config/rules/*.md"))
           if not rules:
@@ -75,8 +155,6 @@ jobs:
               total_rule_bytes += size
               if size >= RULE_BYTE_CAP:
                   errors.append(f"{path}: {size} bytes exceeds {RULE_BYTE_CAP}-byte cap")
-              if b"\r\n" in raw:
-                  errors.append(f"{path}: contains CRLF line endings")
               text = raw.decode("utf-8")
               m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
               if not m:
@@ -92,10 +170,7 @@ jobs:
               errors.append("No skill files found under config/skills/*/SKILL.md")
 
           for path in skills:
-              raw = open(path, "rb").read()
-              if b"\r\n" in raw:
-                  errors.append(f"{path}: contains CRLF line endings")
-              text = raw.decode("utf-8")
+              text = pathlib.Path(path).read_text(encoding="utf-8")
               m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
               if not m:
                   errors.append(f"{path}: missing YAML frontmatter")
@@ -108,6 +183,16 @@ jobs:
               dir_name = os.path.basename(os.path.dirname(path))
               if name_match and name_match.group(1) != dir_name:
                   errors.append(f"{path}: frontmatter name '{name_match.group(1)}' != directory '{dir_name}'")
+
+          # Verify plugin rules/ and skills/ match config/ exactly (no git symlinks -> Windows-safe).
+          plugin_rules = sorted(os.path.basename(p) for p in glob.glob("rules/*.md"))
+          if plugin_rules != sorted(CORE_RULES):
+              errors.append(f"rules/: expected core rules {sorted(CORE_RULES)}, got {plugin_rules}")
+          for name in CORE_RULES:
+              if pathlib.Path("rules", name).read_bytes() != pathlib.Path("config/rules", name).read_bytes():
+                  errors.append(f"rules/{name} drifted from config/rules/{name}")
+          if pathlib.Path("skills/init-agent-setup/SKILL.md").read_bytes() != pathlib.Path("config/skills/init-agent-setup/SKILL.md").read_bytes():
+              errors.append("skills/init-agent-setup/SKILL.md drifted from config/skills/init-agent-setup/SKILL.md")
 
           # Verify ANTIGRAVITY-INIT-SETUP.md Section 6 matches config/ both ways.
           doc_path = pathlib.Path("ANTIGRAVITY-INIT-SETUP.md")
@@ -132,8 +217,9 @@ jobs:
                   errors.append(f"{doc_path}: Section 6 block '{rel}' drifted from config/{rel}")
 
           print(
-              f"Checked {len(rules)} rules ({total_rule_bytes} bytes total), "
-              f"{len(skills)} skills, and {len(embedded)} monolith blocks."
+              f"Checked {len(rules)} config rules ({total_rule_bytes} bytes total), "
+              f"{len(plugin_rules)} plugin rules, {len(skills)} skill, "
+              f"plugin.json + hooks.json, and {len(embedded)} monolith blocks."
           )
           if errors:
               for err in errors:
@@ -150,8 +236,10 @@ jobs:
           STAGE_DIR="$(mktemp -d)/${STAGE_NAME}"
           mkdir -p "$STAGE_DIR" dist
 
-          cp -a config "$STAGE_DIR/"
-          for file in install.sh README.md ANTIGRAVITY-INIT-SETUP.md LICENSE CHANGELOG.md; do
+          for dir in assets config hooks rules skills; do
+            cp -a "$dir" "$STAGE_DIR/"
+          done
+          for file in plugin.json hooks.json .gitattributes install.sh install.ps1 README.md ANTIGRAVITY-INIT-SETUP.md LICENSE CHANGELOG.md; do
             if [ -f "$file" ]; then
               cp -a "$file" "$STAGE_DIR/"
             fi

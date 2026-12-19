@@ -10,18 +10,18 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 
 | Layer | Location | Scope | Purpose |
 | --- | --- | --- | --- |
-| **Global rules & skills** | `~/.gemini/config/rules/`<br>`~/.gemini/config/skills/` | Every project on this machine | Universal agent rules loaded automatically (`trigger: always_on`) plus reusable skills like `/init-agent-setup` and `graphify`. |
-| **Project files** | `<repo>/GEMINI.md`<br>`<repo>/HANDOVER.md`<br>`<repo>/.agents/`<br>`<repo>/check.sh` | Single repository | Project-specific memory, rules, runbooks, verification checks, and private local metadata. Workspace rules override global rules on conflict. |
+| **Global rules & skills** | `~/.gemini/config/plugins/nogravity/` *(plugin)* or<br>`~/.gemini/config/rules/` & `skills/` *(Windows: `%USERPROFILE%\.gemini\config\`)* | Every project on this machine | Universal agent rules (`trigger: always_on`), `/init-agent-setup`, and optional deterministic hooks (`hooks.json`). |
+| **Project files** | `<repo>/GEMINI.md`<br>`<repo>/HANDOVER.md`<br>`<repo>/.agents/`<br>`<repo>/check.sh` *(or `check.ps1`)* | Single repository | Project-specific memory, rules, runbooks, verification checks, and private local metadata. Workspace rules override global rules on conflict. |
 
-### Global Rules Active in Every Project (`~8.7 KB` total)
+### Global Rules Active in Every Project (`~6.7 KB` core / `~9.0 KB` with both optional rules)
 
 | File | Size | Trigger | What it enforces |
 | --- | ---: | --- | --- |
-| `~/.gemini/config/rules/handover.md` | ~2.9 KB | `always_on` | Read `HANDOVER.md` if it exists (checking staleness via `git log -n 1 --format=%h -- HANDOVER.md` when tracked & clean, Header fallback when untracked/gitignored/modified, skipping git checks outside a git work tree); update only when it already exists (or user asks), after checks pass or wrap-up (<150 lines, pruned, solo-commit or shared-gitignore, no secrets). |
-| `~/.gemini/config/rules/skills-policy.md` | ~1.8 KB | `always_on` | Auto-create/update `.agents/skills/<name>/SKILL.md` only when `.agents/` already exists (or user asks) and workflow is multi-step (3+), project-specific, and repeatable; never `git add`/commit before user review; no secrets or real server names/IPs. |
-| `~/.gemini/config/rules/graphify.md` | ~0.9 KB | `always_on` | When `graphify-out/graph.json` exists, query it first (`def`, `callers`, `callees`, `chain`, `outline`, `query`); falls back to `grep` / `read_file` if `graphify` is missing, errors, misses uncommitted symbols, or returns stale results/line numbers. |
-| `~/.gemini/config/rules/git-commands.md` | ~1.3 KB | `always_on` | Run any command that writes to `.git/` (including git mutating subcommands, branch creation, `clone`, `remote add\|set-url`, `worktree`, `submodule`, `graphify hook install`, `.git/info/exclude`) or uses git networking directly with `BypassSandbox: true`; keep read-only git (`tag -l`, `branch --list` / `--show-current`) sandboxed; no `&&` chaining or `cd <dir> &&` prefix. |
-| `~/.gemini/config/rules/verification.md` | ~1.8 KB | `always_on` | Require fresh verification output after the final edit before claiming code, scripts, or configs are fixed/complete (prefer `./check.sh`, no stale passes, concise command + pass/fail/skip summary, explicit when unverified, non-destructive, skip non-code and pure prose/markdown turns). |
+| `~/.gemini/config/rules/handover.md` | ~2.8 KB | `always_on` | Read `HANDOVER.md` when starting or resuming project work (skip pure Q&A; check staleness via `git log -n 1 --format=%h -- HANDOVER.md` when tracked & clean, Header fallback when untracked/ignored/modified, skipping git checks outside a git work tree); update only when it already exists (or user asks), after checks pass or wrap-up (<150 lines, pruned, solo-commit or shared ignore via `.gitignore` / `.git/info/exclude`, no secrets). |
+| `~/.gemini/config/rules/skills-policy.md` | ~1.9 KB | `always_on` | Auto-create/update `.agents/skills/<name>/SKILL.md` only in initialized repos (`.agents/skills/` alongside `GEMINI.md`, `HANDOVER.md`, or `.agents/rules/local.md`, excluding inspected/patched third-party repos) or when user asks, and only when workflow is multi-step (3+), project-specific, and repeatable; never `git add`/commit before user review; no secrets or real server names/IPs. |
+| `~/.gemini/config/rules/verification.md` | ~2.0 KB | `always_on` | Require fresh verification output after the final edit before claiming code, scripts, or configs are fixed/complete (prefer `./check.sh` or `./check.ps1` on Windows, no stale passes — post-check `HANDOVER.md` edits don't invalidate code verification, concise summary, all-`SKIP` exit `0` counts as unverified, non-destructive, skip non-code and pure prose/markdown turns). |
+| `~/.gemini/config/rules/graphify.md` *(optional)* | ~1.0 KB | `always_on` | When `graphify-out/graph.json` exists (noting `graphify-out/` is typically gitignored), query it first (`def`, `callers`, `callees`, `chain`, `outline`, `query`); falls back to `grep` / `read_file` if `graphify` is missing, errors, misses uncommitted symbols, or returns stale results/line numbers. Optional if `/init-agent-setup` scaffolds `.agents/rules/graphify.md` per-repo. |
+| `~/.gemini/config/rules/git-commands.md` *(optional)* | ~1.3 KB | `always_on` | Keep read-only git commands (`status`, `diff`, `log`, `show`, `rev-parse`, `ls-files`, `check-ignore`, `tag -l`, `branch --list`/`--show-current`, `remote -v`, `config --get`/`--list`) sandboxed; run any other git command writing `.git/` or using the network (plus non-git writes to hooks/`info/exclude`) directly with `BypassSandbox: true`; separate prefix-matchable commands from workspace root (no `&&`, no `cd <dir> &&`, avoid unnecessary `git -C`). |
 
 ### Global Skills
 
@@ -35,19 +35,19 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 ## 2. What `/init-agent-setup` Does (5 Steps)
 
 1. **Inspect the repository (read-only)**
-   - Checks for existing `GEMINI.md`, `AGENTS.md`, `HANDOVER.md`, `check.sh`, `.gitignore`, `.agents/rules/`, `.agents/skills/`, and `graphify-out/`.
-   - Detects stack and tooling (`pyproject.toml`/`requirements.txt`, `package.json`, `go.mod`, `Cargo.toml`, `*.sh`, `*.tf`).
-   - Checks git branch, HEAD commit, working-tree status, and whether multiple contributors/branches appear active (skips `.git/info/exclude`, `git check-ignore`, and `graphify hook install` if `git rev-parse --is-inside-work-tree` fails).
-   - If multiple contributors/branches appear active, asks upfront (single-pass) whether to commit via `.gitignore` (and whether `HANDOVER.md` stays committed/local) or keep the whole setup local in `.git/info/exclude` (and whether to skip `check.sh`).
+   - Checks for existing `GEMINI.md`, `AGENTS.md`, `HANDOVER.md`, `check.sh`, `check.ps1`, `.gitignore`, `.agents/rules/`, `.agents/skills/`, and `graphify-out/`.
+   - Detects stack and tooling (`pyproject.toml`/`requirements.txt`, `package.json`, `go.mod`, `Cargo.toml`, `*.sh`, `*.ps1`, `*.tf`).
+   - Checks git branch, HEAD commit, working-tree status, and whether multiple contributors/branches appear active (skips git `info/exclude`, `git check-ignore`, and `graphify hook install` if `git rev-parse --is-inside-work-tree` fails).
+   - If multiple contributors/branches appear active, asks upfront (single-pass) whether to commit via `.gitignore` (and whether `HANDOVER.md` stays committed/local) or keep the whole setup local in git `info/exclude` (and whether to skip `check.sh` / `check.ps1`).
 
 2. **Scaffold missing core files** (only creates files that do not already exist)
-   - **`GEMINI.md`** (committed or local per Step 1): If `AGENTS.md` already exists, creates a thin Antigravity-specific wrapper instructing the agent to **read `AGENTS.md` first**, plus Antigravity-only pointers (`.agents/rules/`, `./check.sh` if scaffolded). Otherwise writes a concise summary, **Hard rules**, **Layout** table, **Lessons already paid for**, **Checking changes** (`./check.sh`), and pointers to `.agents/rules/`.
+   - **`GEMINI.md`** (committed or local per Step 1): If `AGENTS.md` already exists, creates a thin Antigravity-only addendum noting project conventions live in `AGENTS.md` (already auto-loaded — no `@`-include or redundant re-read instruction), plus Antigravity-specific pointers (`.agents/rules/`, `./check.sh` or `./check.ps1` if scaffolded). Otherwise writes a concise summary, **Hard rules**, **Layout** table, **Lessons already paid for**, **Checking changes** (`./check.sh` or `./check.ps1`), and pointers to `.agents/rules/`.
    - **`HANDOVER.md`** (<150 lines): Committed or local per Step 1. Pre-filled with the 7 required sections and the last verified commit before handover (or `"no commits yet"` on an unborn `HEAD`).
-   - **`.agents/rules/local.md`** (ignored, `trigger: model_decision`): Uses a trigger-rich `description` (local paths, hostnames, ports, private topology, machine-specific quirks) and sections **Environment**, **Private Inventory / Notes**, **Local Quirks / Gotchas** (ephemeral session state stays in `HANDOVER.md`). Embeds a 1-line note reminding future sessions to keep it free of raw credentials and archive entries past ~15 KB to **`.agents/local-history.md`** (ignored, outside `.agents/rules/` so it needs no YAML frontmatter and avoids the 24 KB rule cap and rule-index clutter).
-   - **`.agents/skills/`**: Creates `.agents/skills/.gitkeep` on committed setups so fresh clones keep `.agents/` (otherwise Git drops the empty dir and silently disables `skills-policy.md`); left empty on personal `.git/info/exclude` setups.
-   - **`check.sh`** (committed or local per Step 1, `chmod +x`, LF line endings): Strictly **read-only and non-destructive** (no `--fix`, no deploys, no external/prod side effects). Uses **`set -uo pipefail`** (no `-e`) so failing checks never skip the summary. Delegates to existing canonical scripts (`Makefile`, `justfile`, `package.json`) when present; otherwise tailors to installed tools with `--strict`. On empty or docs/config-only repos, reports `SKIP` and exits `0` (failing only under `--strict`).
+   - **`.agents/rules/local.md`** (ignored, `trigger: model_decision`): Uses a trigger-rich `description` (local paths, hostnames, ports, private topology, machine-specific quirks) and sections **Environment**, **Private Inventory / Notes**, **Local Quirks / Gotchas** (ephemeral session state stays in `HANDOVER.md`). Embeds a 1-line note reminding future sessions to keep it free of raw credentials and, whenever updating the file, check its byte size (`wc -c` on Unix or `(Get-Item .agents/rules/local.md).Length` in PowerShell) and archive entries past ~15 KB to **`.agents/local-history.md`** (ignored, outside `.agents/rules/` so it needs no YAML frontmatter and avoids the 24 KB rule cap and rule-index clutter).
+   - **`.agents/skills/`**: Creates `.agents/skills/.gitkeep` on committed setups so fresh clones keep `.agents/skills/` (otherwise Git drops the empty dir and silently disables `skills-policy.md`); left empty on personal `info/exclude` setups.
+   - **`check.sh` / `check.ps1`** (committed or local per Step 1): Strictly **read-only and non-destructive** (no `--fix`, no deploys, no external/prod side effects). Uses `check.sh` (`chmod +x`, LF, `set -uo pipefail`, `--strict`) on Unix/WSL and `check.ps1` (pure 7-bit ASCII PowerShell, `-Strict`) on native Windows. Delegates to existing canonical scripts (`Makefile`, `justfile`, `package.json`) when present **after inspecting their definitions to confirm they are read-only**; otherwise tailors to installed tools. On empty or docs/config-only repos, reports `SKIP` and exits `0` (failing only under strict mode).
 
-3. **Update ignores (`.gitignore` or `.git/info/exclude`)**
+3. **Update ignores (`.gitignore` or git `info/exclude`)**
    - On solo repos (or shared repos standardized on Antigravity), appends missing entries to `.gitignore`:
      ```gitignore
      .agents/rules/local.md
@@ -55,12 +55,11 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
      graphify-out/
      ```
      (Plus `HANDOVER.md` if kept local on a shared/multi-branch repo.)
-   - On personal local-only shared repos (chosen in Step 1), writes `GEMINI.md`, `HANDOVER.md`, `.agents/`, `graphify-out/`, and `check.sh` (if scaffolded) to **`.git/info/exclude`** instead of `.gitignore` to avoid polluting team `git status` and PR diffs (requires `BypassSandbox: true` when `.git/` is mounted read-only).
+   - On personal local-only shared repos (chosen in Step 1), resolves the exclude file via `git rev-parse --git-path info/exclude` (worktree-safe) and writes `GEMINI.md`, `HANDOVER.md`, `.agents/`, `graphify-out/`, and `check.sh` / `check.ps1` (if scaffolded) there instead of `.gitignore` to avoid polluting team `git status` and PR diffs (requires `BypassSandbox: true` when `.git/` is mounted read-only).
 
 4. **Offer / configure Graphify (by repo size)**
    - **Tiny repos:** Skips Graphify (`grep` + `read_file` is faster).
-   - **Medium / large repos:** Checks `sh -c 'command -v graphify'` (non-login shell, closer to git hook environments), confirms running the initial build (`graphify .` or `/graphify`) to produce `graphify-out/graph.json`, inspects `git config --get core.hooksPath` and existing `.git/hooks/post-*` files first (skips or asks if Husky/Lefthook/`pre-commit`/custom hooks are configured), and installs auto-rebuild hooks via `graphify hook install` with **`BypassSandbox: true`** when `.git/` is mounted read-only.
-   - Once `graphify-out/graph.json` exists, `~/.gemini/config/rules/graphify.md` activates automatically.
+   - **Medium / large repos:** Checks `sh -c 'command -v graphify'` on Unix (or `Get-Command graphify -ErrorAction SilentlyContinue` in PowerShell on Windows), confirms running the initial build (`graphify .` or `/graphify`) to produce `graphify-out/graph.json`, records `Graphify enabled: graphify-out/graph.json (gitignored)` in `GEMINI.md`, scaffolds `.agents/rules/graphify.md` only if global `graphify.md` is not already installed (avoiding both global token tax and duplicate injection), inspects `git config --get core.hooksPath` and `post-*` files in `git rev-parse --git-path hooks` (worktree-safe; skips or asks if Husky/Lefthook/`pre-commit`/custom hooks are configured), and installs auto-rebuild hooks via `graphify hook install` with **`BypassSandbox: true`** when `.git/` is mounted read-only.
 
 5. **Split bulky domain docs (existing large repos)**
    - Breaks heavy domain specs out into `.agents/rules/<topic>.md` with `trigger: model_decision` and a crisp `description` so they load only when relevant.
@@ -82,16 +81,23 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 ## 4. Verification Checklist (Run at the End of Setup)
 
 1. Check per-file sizes (`< 24,000` bytes for every rule) and inspect combined size (total includes `model_decision` rules as a conservative ceiling):
-   ```bash
-   wc -c ~/.gemini/config/rules/*.md .agents/rules/*.md GEMINI.md 2>/dev/null
-   ```
-2. Verify every `.agents/rules/*.md` and `~/.gemini/config/rules/*.md` file has valid YAML frontmatter (`trigger` and `description`), and healthy headroom under the 20,000-token `always_on` budget.
-3. Verify `./check.sh` is executable and runs cleanly (if scaffolded).
+   - **Unix (POSIX-safe across `bash`, `zsh`, and `sh`):**
+     ```sh
+     sh -c 'set --; for f in "$HOME"/.gemini/config/rules/*.md "$HOME"/.gemini/config/plugins/nogravity/rules/*.md .agents/rules/*.md GEMINI.md; do [ -f "$f" ] && set -- "$@" "$f"; done; [ "$#" -gt 0 ] && wc -c "$@"'
+     ```
+   - **Windows (PowerShell):**
+     ```powershell
+     $files = Get-ChildItem "$env:USERPROFILE\.gemini\config\rules\*.md","$env:USERPROFILE\.gemini\config\plugins\nogravity\rules\*.md",".agents\rules\*.md","GEMINI.md" -ErrorAction SilentlyContinue
+     $files | Select-Object FullName,Length
+     ($files | Measure-Object Length -Sum).Sum
+     ```
+2. Verify every `.agents/rules/*.md` and global/plugin rule file has valid YAML frontmatter (`trigger` and `description`), and healthy headroom under the 20,000-token `always_on` budget.
+3. Verify `./check.sh` (or `./check.ps1` on Windows) runs cleanly (if scaffolded).
 4. If inside a git work tree (`git rev-parse --is-inside-work-tree`), verify ignores with `git check-ignore -vn` (confirm **no output line starts with `::` and no matched pattern starts with `!`**, since `git check-ignore` exits `0` on partial matches and negated rules):
    ```bash
    git check-ignore -vn .agents/rules/local.md .agents/local-history.md graphify-out/graph.json
    ```
-   Include any other entries added to `.gitignore` or `.git/info/exclude`; works identically for both. If an intended ignored path prints `::`, check `git ls-files <path>` — if tracked, untrack with `git rm --cached <path>` (ask first on shared repos).
+   Include any other entries added to `.gitignore` or `info/exclude`; works identically for both. If an intended ignored path prints `::`, check `git ls-files <path>` — if tracked, untrack with `git rm --cached <path>` (ask first on shared repos).
 5. Review the summary of created/updated files and whether Graphify hooks were installed or skipped.
 
 ---
@@ -106,10 +112,10 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 ### On another machine (or sharing with a friend)
 Give this markdown file to Antigravity and paste:
 
-> Read `ANTIGRAVITY-INIT-SETUP.md` and create all 6 files from Section 6 at their exact paths under `~/.gemini/config/`. Do not overwrite existing files without asking. Ask me whether to include `git-commands.md` (only needed when the terminal sandbox mounts `.git/` read-only or blocks network access).
+> Read `ANTIGRAVITY-INIT-SETUP.md` and create the 4 core files (3 rules + `SKILL.md`) from Section 6 at their exact paths under `~/.gemini/config/`. Do not overwrite existing files without asking. Ask me first whether to also include the 2 optional rules (`graphify.md`, only needed globally if you run Graphify without `/init-agent-setup`, and `git-commands.md`, only needed when the terminal sandbox mounts `.git/` read-only or blocks network access).
 
 Notes:
-- **Graphify is optional:** `graphify.md` is a safe no-op unless `graphify-out/graph.json` exists. To use Graphify on a new machine, install the local `graphify` CLI and its skill separately (the Graphify Marketplace plugin is only needed for Graphify's cloud/team MCP service).
+- **Graphify is optional:** `/init-agent-setup` scaffolds `.agents/rules/graphify.md` per-repo when Graphify is enabled (paying zero global tokens on other repos). Install `graphify.md` globally only if you run Graphify outside `/init-agent-setup` (it is a safe no-op unless `graphify-out/graph.json` exists). Install the local `graphify` CLI and its skill separately (the Graphify Marketplace plugin is only needed for Graphify's cloud/team MCP service).
 - **`git-commands.md` is environment-specific:** include it on machines where the Antigravity terminal sandbox mounts `.git/` read-only and blocks network access.
 - **No secrets included:** this file is safe to share or commit to a private dotfiles repo.
 
@@ -127,11 +133,12 @@ description: Session handover rule — read HANDOVER.md at the start of a new ch
 
 # Session Handover Rule
 
-Maintain a single concise handover file at `HANDOVER.md` (repo root — committed on solo repos, or gitignored on multi-contributor/multi-branch repos to avoid merge conflicts; never include secrets). Keep it under ~150 lines; **update in place** rather than appending logs.
+Maintain a single concise handover file at `HANDOVER.md` (repo root — committed on solo repos, or ignored via `.gitignore` or `.git/info/exclude` on multi-contributor/multi-branch repos to avoid merge conflicts; never include secrets). Keep it under ~150 lines; **update in place** rather than appending logs.
 
 ## When to read
-- At the start of a new chat (or when picking up prior work), read `HANDOVER.md` if it exists before asking the user where things stand.
-- If inside a git work tree (`git rev-parse --is-inside-work-tree`), check staleness before trusting `HANDOVER.md`: when `HANDOVER.md` is tracked and clean, compare `git log -n 1 --format=%h -- HANDOVER.md` against `HEAD` and `git status` — treat commits *after* that commit or uncommitted edits to non-handover files as newer (if `HANDOVER.md` is untracked, gitignored, or has uncommitted modifications in `git status`, compare its Header hash/timestamp against `HEAD` and `git status` instead). On a brand-new repo with no commits yet, `git log` fails — record `"no commits yet"`. Outside a git repo, skip git checks.
+- When starting or resuming project work in a new chat, read `HANDOVER.md` if it exists before asking the user where things stand (skip for pure Q&A unrelated to current repo state).
+- Inside a git work tree (`git rev-parse --is-inside-work-tree`), check staleness before trusting it: if `HANDOVER.md` is tracked and clean, compare `git log -n 1 --format=%h -- HANDOVER.md` against `HEAD` and `git status` (newer commits or uncommitted non-handover edits take precedence).
+- If `HANDOVER.md` is untracked, ignored, or modified, compare its Header commit/timestamp against `HEAD` and `git status` instead. Outside a git repo, skip git checks.
 
 ## When to update
 - **Only** update `HANDOVER.md` when it already exists (or the user explicitly asks to create it) — never auto-create `HANDOVER.md` in an uninitialized or third-party repo.
@@ -166,7 +173,7 @@ description: Policy for automatically creating and updating project skills in .a
 Maintain reusable project runbooks under `.agents/skills/<name>/SKILL.md` automatically (auto-create/update and report in the reply), while keeping the skill list lean and high-signal.
 
 ## When to create or update
-- **Only** auto-create project skills when `.agents/` already exists in the repo (or the user explicitly asks) — never auto-create `.agents/skills/` in an uninitialized or third-party repo.
+- **Only** auto-create project skills in repos initialized for this workflow (`.agents/skills/` exists alongside `GEMINI.md`, `HANDOVER.md`, or `.agents/rules/local.md`) or when the user explicitly asks — never auto-create skills in an uninitialized or upstream third-party repo you are only inspecting or patching.
 - **Create** a new skill only when a workflow is **all three**:
   1. Multi-step (3+ steps) or error-prone if done from memory.
   2. Specific to this project/environment (not general coding knowledge).
@@ -183,7 +190,7 @@ Maintain reusable project runbooks under `.agents/skills/<name>/SKILL.md` automa
 - Always mention any created or updated skill file in your response so the user can review it.
 ````
 
-### 6.3 `~/.gemini/config/rules/graphify.md`
+### 6.3 `~/.gemini/config/rules/graphify.md` *(optional — global fallback)*
 
 ````markdown
 ---
@@ -193,7 +200,7 @@ description: Query graphify-out/graph.json before grepping or reading large sour
 
 # Code Navigation (Graphify)
 
-When `graphify-out/graph.json` exists in the workspace root:
+When `graphify-out/graph.json` exists in the workspace root (note: `graphify-out/` is typically gitignored, so check directly rather than relying on gitignore-filtered file listings):
 
 - Before searching or reading large source files, query the graph first:
   `graphify def NAME`, `graphify callers NAME`, `graphify callees NAME`, `graphify chain A B`, `graphify outline FILE`, or `graphify query "<question>"`.
@@ -208,17 +215,17 @@ When `graphify-out/graph.json` exists in the workspace root:
 ````markdown
 ---
 trigger: always_on
-description: Run any command that writes to .git/ or uses git networking directly with BypassSandbox=true.
+description: Run any command that writes to .git/ or uses git networking directly with BypassSandbox: true.
 ---
 
 # Git Commands Execution Rule
 
 On this machine, the terminal sandbox mounts `.git/` read-only and blocks network access.
 
-- Run **any git command that writes to `.git/` or uses the network** directly with `BypassSandbox: true` instead of attempting it in the sandbox first — including `add`, `commit`, `push`, `pull`, `fetch`, `clone`, `checkout`, `switch`, `merge`, `rebase`, `reset`, `revert`, `mv`, `restore --staged`, `stash`, `tag <name>`, `tag -d`, `rm`, `cherry-pick`, `init`, `config --local`, `remote add|set-url`, `worktree`, `submodule`, creating a branch (`git branch <new-branch>`), and mutating branch flags (`git branch -d/-D/-m`).
-- Also use `BypassSandbox: true` for non-git commands that write inside `.git/` (e.g., `graphify hook install` writing `.git/hooks/`, or edits to `.git/info/exclude`).
-- Keep **read-only git commands** (`git status`, `git diff`, `git log`, `git show`, `git tag -l`, and read-only `git branch --list` / `git branch --show-current`) in Standard Sandbox Mode (`BypassSandbox: false`).
-- Keep `git add`, `git commit`, and `git push` as separate, prefix-matchable commands (do not chain them with `&&`, and do not prefix with `cd <dir> &&`).
+- Keep **read-only git commands** (`status`, `diff`, `log`, `show`, `rev-parse`, `ls-files`, `check-ignore`, `tag -l`, `branch --list`/`--show-current`, `remote -v`, `config --get`/`--list`) in Standard Sandbox Mode (`BypassSandbox: false`).
+- Run **any other git command that writes to `.git/` or uses the network** (e.g., `add`, `commit`, `push`, `pull`, `fetch`, `checkout`/`switch`, `merge`, `rebase`, `reset`, `stash`, `worktree`, or mutating `branch`/`tag`/`remote`/`config` flags) directly with `BypassSandbox: true` instead of attempting it in the sandbox first.
+- Also use `BypassSandbox: true` for non-git commands that write inside git metadata (e.g., `graphify hook install` writing hooks, or edits to `info/exclude`).
+- Keep `git add`, `git commit`, and `git push` as separate, prefix-matchable commands run directly from the workspace root — do not chain them with `&&`, do not prefix with `cd <dir> &&`, and avoid `git -C <dir>` unless targeting a repo outside the workspace root.
 ````
 
 ### 6.5 `~/.gemini/config/rules/verification.md`
@@ -235,10 +242,10 @@ Never claim a bug is fixed, tests pass, or a change is complete without fresh ve
 
 ## Rules
 - **Run before claiming:** After finishing edits to code, scripts, or configs, run the relevant read-only verification command in the current turn and check its actual exit code and output before reporting success.
-- **Prefer `./check.sh`:** If `./check.sh` exists in the repo root, run it before wrapping up (or run the narrowest targeted test/lint/build command during iteration, then `./check.sh` at the end). If `./check.sh` does not exist, run the repo's appropriate native check (tests, linter, typecheck, `bash -n`, `terraform validate`, etc.).
-- **No stale passes:** Any edit made *after* a passing run invalidates that pass — re-run the check before declaring completion.
+- **Prefer `./check.sh` / `./check.ps1`:** If `./check.sh` (or `./check.ps1` on Windows) exists in the repo root, run it before wrapping up (or run the narrowest targeted test/lint/build command during iteration, then the repo check script at the end). If neither exists, run the repo's appropriate native check (tests, linter, typecheck, `bash -n`, `terraform validate`, etc.).
+- **No stale passes:** Any edit made *after* a passing run invalidates that pass — re-run the check before declaring completion (updating `HANDOVER.md` after code checks pass does not invalidate code verification).
 - **Report concisely:** Cite the command run and a concise pass/fail/skip summary (do not dump raw passing logs; include relevant error output only when a check fails).
-- **Be explicit when unverified:** If verification cannot be run (missing local tool, no test suite, sandbox restriction, or external/production environment), explicitly state **what was not verified and why** instead of implying it works.
+- **Be explicit when unverified:** If verification cannot be run (missing local tool, no test suite, sandbox restriction, or external/production environment) — or if `./check.sh` / `./check.ps1` exits `0` with all checks `SKIP` — treat it as **unverified** (not a pass) and explicitly state what was not verified and why.
 - **Stay non-destructive:** Never run auto-fixers (`--fix`), deploys, migrations, or production mutations just to verify without explicit user confirmation.
 - **Skip non-code turns:** Do not run verification commands for pure Q&A, explanations, or planning turns, and skip full code checks for pure prose/markdown edits unless a doc, link, or frontmatter check applies.
 ````
@@ -256,7 +263,7 @@ description: Scaffolds the standard reproducible Antigravity project setup (GEMI
 Sets up a project with the standard Antigravity memory, rules, skills, verification, and optional Graphify layout without overwriting existing files.
 
 ## Safety Rules
-- **Never overwrite** existing `GEMINI.md`, `HANDOVER.md`, `check.sh`, or `.agents/` files without explicit user confirmation — inspect first and only fill missing pieces or propose diffs.
+- **Never overwrite** existing `GEMINI.md`, `HANDOVER.md`, `check.sh`, `check.ps1`, or `.agents/` files without explicit user confirmation — inspect first and only fill missing pieces or propose diffs.
 - **Never** write secrets, passwords, API/cloud keys, tokens, `.env` values, or private IPs into committed files (`GEMINI.md`, `HANDOVER.md`, `.agents/skills/`, or non-local rules).
 - **Never** put raw passwords, API/cloud keys, or tokens into `.agents/rules/local.md` either — gitignoring prevents git leaks, not model-context exposure. Keep credentials in `.env` or a secrets manager; restrict `local.md` to non-secret private metadata.
 - Keep every rule file strictly under **24,000 bytes** (Antigravity per-file cap) and keep `always_on` rules lean to protect the shared **20,000-token** budget.
@@ -265,33 +272,34 @@ Sets up a project with the standard Antigravity memory, rules, skills, verificat
 
 ### 1. Inspect the repository
 Check in parallel:
-- Existing files: `GEMINI.md`, `AGENTS.md`, `HANDOVER.md`, `check.sh`, `.gitignore`, `.agents/rules/`, `.agents/skills/`, `graphify-out/`.
-- Stack & tooling (e.g., `pyproject.toml`/`requirements.txt`, `package.json`, `go.mod`, `Cargo.toml`, `*.sh`, `*.tf`).
-- Git state (read-only): branch, HEAD commit hash, working-tree status, and whether multiple contributors/branches appear active. If not inside a git work tree (`git rev-parse --is-inside-work-tree` fails, e.g., pre-`git init`), skip `.git/info/exclude`, `git check-ignore`, and `graphify hook install`.
-- **Shared-repo decision (single-pass):** Only if multiple contributors/branches appear active (and the user has not already specified), ask **here** before Step 2 whether to commit the setup using `.gitignore` (and whether `HANDOVER.md` stays committed or local) or keep the whole setup personal/local via `.git/info/exclude` (and whether to include or skip `check.sh` if the repo already has its own lint/test script).
+- Existing files: `GEMINI.md`, `AGENTS.md`, `HANDOVER.md`, `check.sh`, `check.ps1`, `.gitignore`, `.agents/rules/`, `.agents/skills/`, `graphify-out/`.
+- Stack & tooling (e.g., `pyproject.toml`/`requirements.txt`, `package.json`, `go.mod`, `Cargo.toml`, `*.sh`, `*.ps1`, `*.tf`).
+- Git state (read-only): branch, HEAD commit hash, working-tree status, and whether multiple contributors/branches appear active. If not inside a git work tree (`git rev-parse --is-inside-work-tree` fails, e.g., pre-`git init`), skip git `info/exclude`, `git check-ignore`, and `graphify hook install`.
+- **Shared-repo decision (single-pass):** Only if multiple contributors/branches appear active (and the user has not already specified), ask **here** before Step 2 whether to commit the setup using `.gitignore` (and whether `HANDOVER.md` stays committed or local) or keep the whole setup personal/local via git `info/exclude` (and whether to include or skip `check.sh` / `check.ps1` if the repo already has its own lint/test script).
 
 ### 2. Scaffold missing core files
 Only create files that do not already exist:
 
 1. **`GEMINI.md`** (repo root, concise; committed or local per Step 1):
-   - **If `AGENTS.md` already exists:** make `GEMINI.md` a thin Antigravity-specific wrapper that explicitly instructs the agent to **read `AGENTS.md` first**, plus Antigravity-only pointers (`.agents/rules/`, `./check.sh` if scaffolded), instead of duplicating project rules.
-   - Otherwise include: brief 1–2 line project summary, **Hard rules** (safety boundaries specific to the project), **Layout** table (key files/folders), **Lessons already paid for** (initially empty or 1–2 real findings from inspection), **Checking changes** pointing to `./check.sh`, and a note that domain rules live in `.agents/rules/*.md` (`trigger: model_decision`) and private metadata in `.agents/rules/local.md` (gitignored).
+   - **If `AGENTS.md` already exists:** make `GEMINI.md` a thin Antigravity-only addendum noting that project conventions live in `AGENTS.md` (already auto-loaded — do **not** `@`-include `AGENTS.md` or instruct the agent to re-read it), plus Antigravity-specific pointers (`.agents/rules/`, `./check.sh` or `./check.ps1` if scaffolded), instead of duplicating project rules.
+   - Otherwise include: brief 1–2 line project summary, **Hard rules** (safety boundaries specific to the project), **Layout** table (key files/folders), **Lessons already paid for** (initially empty or 1–2 real findings from inspection), **Checking changes** pointing to `./check.sh` (or `./check.ps1` on Windows), and a note that domain rules live in `.agents/rules/*.md` (`trigger: model_decision`) and private metadata in `.agents/rules/local.md` (gitignored).
 2. **`HANDOVER.md`** (repo root, <150 lines; committed or local per Step 1):
    - Use the 7 required sections from the `handover.md` rule: Header (timestamp, branch, last verified commit before handover — or `"no commits yet"` on an unborn `HEAD` — working tree), Current Goal & Status, Completed Changes, Key Decisions & Constraints, Known Issues / Blockers, Next Steps, Relevant Files to Read First.
    - Pre-fill with accurate git state and initial repo facts; mark unknowns explicitly.
 3. **`.agents/rules/local.md`** (gitignored, `trigger: model_decision`):
    - YAML frontmatter: `trigger: model_decision` and a trigger-rich `description` such as: `"Load when referencing local paths, hostnames, ports, private infrastructure topology, or machine-specific quirks in this repo."`
-   - Embed a 1-line rotation & secret note at the top of the file so future sessions enforce it: *"Non-secret private metadata only (no passwords/keys/tokens). When this file exceeds ~15 KB (check with `wc -c`), archive older entries to `.agents/local-history.md` (ignored, outside `.agents/rules/` so it needs no YAML frontmatter and avoids the 24 KB rule cap and rule-index clutter)."*
+   - Embed a 1-line rotation & secret note at the top of the file so future sessions enforce it: *"Non-secret private metadata only (no passwords/keys/tokens). Whenever updating this file, if its size exceeds ~15 KB (check with `wc -c` on Unix or `(Get-Item .agents/rules/local.md).Length` in PowerShell), archive older entries to `.agents/local-history.md` (ignored, outside `.agents/rules/` so it needs no YAML frontmatter and avoids the 24 KB rule cap and rule-index clutter)."*
    - Sections: **Environment**, **Private Inventory / Notes**, **Local Quirks / Gotchas** (keep ephemeral session state in `HANDOVER.md`, never duplicate it here).
 4. **`.agents/skills/`** directory:
-   - On setups **committed to git**, create `.agents/skills/.gitkeep` by default so fresh clones keep `.agents/` (otherwise Git drops the empty directory and silently disables `skills-policy.md`). On personal local-only setups using `.git/info/exclude`, leave it empty (`.gitkeep` is unnecessary).
-5. **`check.sh`** (executable `chmod +x`, LF line endings; skip if declined in Step 1):
+   - On setups **committed to git**, create `.agents/skills/.gitkeep` by default so fresh clones keep `.agents/skills/` (otherwise Git drops the empty directory and silently disables `skills-policy.md`). On personal local-only setups using git `info/exclude`, leave it empty (`.gitkeep` is unnecessary).
+5. **`check.sh` / `check.ps1`** (skip if declined in Step 1):
    - Must be strictly **read-only and non-destructive** (no auto-fix flags like `--fix`, no deploys, no external or production side effects).
-   - Use **`set -uo pipefail`** (without `-e`) so a single failing check does not abort before printing the pass/fail/skip summary.
-   - Delegate to existing canonical lint/test scripts (`Makefile`, `justfile`, `package.json` scripts) when present instead of duplicating flags; otherwise tailor to installed tools for the detected stack (e.g., Python `py_compile`/`pyflakes`/`pytest`, Shell `bash -n`/`shellcheck`, JS/TS lint/typecheck/test, Go `go vet`/`go test`, Terraform `fmt -check`/`validate`).
-   - Print a clear pass/fail/skip summary and support `--strict` to fail on skipped checks. On an empty or docs/config-only repo with no applicable checks, report `SKIP` and exit `0` (failing only under `--strict`).
+   - **On Linux / macOS / WSL:** scaffold `check.sh` (`chmod +x`, LF line endings, **`set -uo pipefail`** without `-e` so a failing check does not abort before printing the summary, supporting `--strict`).
+   - **On native Windows:** scaffold `check.ps1` (PowerShell, pure 7-bit ASCII for PS 5.1/7 compatibility, strictly read-only, supporting `-Strict`, accumulating pass/fail/skip counts rather than stopping on the first failure). On cross-platform repos, scaffold both or delegate to the repo's cross-platform runner when appropriate.
+   - Delegate to existing canonical lint/test scripts (`Makefile`, `justfile`, `package.json` scripts) when present **after inspecting their definitions to confirm they are read-only** instead of duplicating flags; otherwise tailor to installed tools for the detected stack (e.g., Python `py_compile`/`pyflakes`/`pytest`, Shell `bash -n`/`shellcheck`, PowerShell parser checks, JS/TS lint/typecheck/test, Go `go vet`/`go test`, Terraform `fmt -check`/`validate`).
+   - Print a clear pass/fail/skip summary and fail on skipped checks only under `--strict` / `-Strict`. On an empty or docs/config-only repo with no applicable checks, report `SKIP` and exit `0` (failing only under strict mode).
 
-### 3. Update ignores (`.gitignore` or `.git/info/exclude`)
+### 3. Update ignores (`.gitignore` or git `info/exclude`)
 - On **solo repos** (or shared repos that standardize on Antigravity), append missing entries to `.gitignore` (create `.gitignore` if absent), without disturbing existing lines:
   ```gitignore
   .agents/rules/local.md
@@ -299,16 +307,17 @@ Only create files that do not already exist:
   graphify-out/
   ```
   If Step 1 chose to keep `HANDOVER.md` local on a shared/multi-branch repo, also append `HANDOVER.md`.
-- On **personal local-only shared repos** (chosen in Step 1), write `GEMINI.md`, `HANDOVER.md`, `.agents/`, `graphify-out/`, and `check.sh` (if scaffolded) to **`.git/info/exclude`** instead of `.gitignore` to avoid polluting team `git status` and PR diffs. (Writing `.git/info/exclude` touches `.git/`, so run it with `BypassSandbox: true` when `.git/` is mounted read-only.)
+- On **personal local-only shared repos** (chosen in Step 1), resolve the exclude file with `git rev-parse --git-path info/exclude` (works in both standard repos and linked worktrees) and write `GEMINI.md`, `HANDOVER.md`, `.agents/`, `graphify-out/`, and `check.sh` / `check.ps1` (if scaffolded) there instead of `.gitignore` to avoid polluting team `git status` and PR diffs. (Writing `info/exclude` touches git metadata, so run it with `BypassSandbox: true` when `.git/` is mounted read-only.)
 
 ### 4. Offer / configure Graphify (repo-size dependent)
 - **Skip** building a graph for tiny repos (few small files) where `grep` + `read_file` is faster.
 - For **medium/large multi-file repos**, confirm with the user (or run if requested):
-  - Check `sh -c 'command -v graphify'` (non-login shell, closer to git hook environments).
+  - Check `sh -c 'command -v graphify'` on Unix (non-login shell, closer to git hook environments) or `Get-Command graphify -ErrorAction SilentlyContinue` in PowerShell on Windows.
   - Run initial code-only or full graph build (`graphify .` or `/graphify`) so `graphify-out/graph.json` exists.
-  - Before installing hooks (when inside a git work tree), inspect `git config --get core.hooksPath` and existing `.git/hooks/post-*` files; if Husky, Lefthook, `pre-commit`, or custom hooks are configured, skip or ask the user first.
-  - Install auto-rebuild git hooks with `graphify hook install` (`post-commit`, `post-checkout`, `post-merge`, `post-rewrite`). Run with **`BypassSandbox: true`** when `.git/` is mounted read-only, since it writes directly to `.git/hooks/`. If hooks ever fail in a minimal shell, verify the hook's Python environment can `import graphify`.
-- Remind the user that the global rule `~/.gemini/config/rules/graphify.md` automatically activates whenever `graphify-out/graph.json` exists.
+  - Record a one-liner in `GEMINI.md` (`Graphify enabled: graphify-out/graph.json (gitignored)`) so agents know the graph exists even when search tools filter `.gitignore`.
+  - If global `graphify.md` (`~/.gemini/config/rules/graphify.md`, or `%USERPROFILE%\.gemini\config\rules\graphify.md` on Windows) is **not** installed, scaffold `.agents/rules/graphify.md` (`trigger: always_on`, instructing the agent to query `graphify-out/graph.json` first and fall back to `grep`/`read_file` if `graphify` is missing, errors, or returns stale results) so non-Graphify repos pay zero global token cost without double-injecting the rule.
+  - Before installing hooks (when inside a git work tree), inspect `git config --get core.hooksPath` and any existing `post-*` files in the directory returned by `git rev-parse --git-path hooks` (works in both standard repos and linked worktrees); if Husky, Lefthook, `pre-commit`, or custom hooks are configured, skip or ask the user first.
+  - Install auto-rebuild git hooks with `graphify hook install` (`post-commit`, `post-checkout`, `post-merge`, `post-rewrite`). Run with **`BypassSandbox: true`** when `.git/` is mounted read-only, since it writes directly into git hooks. If hooks ever fail in a minimal shell, verify the hook's Python environment can `import graphify`.
 
 ### 5. Domain rule splitting (existing large repos)
 If the project has heavy domain docs/specs that shouldn't always be in context:
@@ -317,15 +326,22 @@ If the project has heavy domain docs/specs that shouldn't always be in context:
 
 ## Verification Step
 1. Confirm per-file sizes (`< 24,000` bytes for every rule) and inspect combined size (total includes `model_decision` rules as a conservative ceiling):
-   ```bash
-   wc -c ~/.gemini/config/rules/*.md .agents/rules/*.md GEMINI.md 2>/dev/null
-   ```
-2. Confirm every `.agents/rules/*.md` and `~/.gemini/config/rules/*.md` file has valid YAML frontmatter (`trigger` and `description`), and verify healthy headroom under the shared 20,000-token `always_on` budget.
-3. Confirm `check.sh` is executable and runs cleanly (`./check.sh`, if scaffolded).
+   - **Unix (POSIX-safe across `bash`, `zsh`, and `sh`):**
+     ```sh
+     sh -c 'set --; for f in "$HOME"/.gemini/config/rules/*.md "$HOME"/.gemini/config/plugins/nogravity/rules/*.md .agents/rules/*.md GEMINI.md; do [ -f "$f" ] && set -- "$@" "$f"; done; [ "$#" -gt 0 ] && wc -c "$@"'
+     ```
+   - **Windows (PowerShell):**
+     ```powershell
+     $files = Get-ChildItem "$env:USERPROFILE\.gemini\config\rules\*.md","$env:USERPROFILE\.gemini\config\plugins\nogravity\rules\*.md",".agents\rules\*.md","GEMINI.md" -ErrorAction SilentlyContinue
+     $files | Select-Object FullName,Length
+     ($files | Measure-Object Length -Sum).Sum
+     ```
+2. Confirm every `.agents/rules/*.md` and global/plugin rule file has valid YAML frontmatter (`trigger` and `description`), and verify healthy headroom under the shared 20,000-token `always_on` budget.
+3. Confirm `check.sh` (or `check.ps1` on Windows) runs cleanly (if scaffolded).
 4. If inside a git work tree (`git rev-parse --is-inside-work-tree`), confirm ignores work with `git check-ignore -vn` (confirm **no output line starts with `::` and no matched pattern starts with `!`**, since `git check-ignore` exits `0` on partial matches and negated rules):
    ```bash
    git check-ignore -vn .agents/rules/local.md .agents/local-history.md graphify-out/graph.json
    ```
-   Include any other entries added to `.gitignore` or `.git/info/exclude`. Works identically for both. If an intended ignored path prints `::`, check `git ls-files <path>` — if it is already tracked, untrack it with `git rm --cached <path>` (ask first on shared repos).
+   Include any other entries added to `.gitignore` or `info/exclude`. Works identically for both. If an intended ignored path prints `::`, check `git ls-files <path>` — if it is already tracked, untrack it with `git rm --cached <path>` (ask first on shared repos).
 5. Report every created/updated file and note whether Graphify hooks were installed or skipped.
 ````

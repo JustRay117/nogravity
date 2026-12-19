@@ -8,7 +8,7 @@ description: Policy for automatically creating and updating project skills in .a
 Maintain reusable project runbooks under `.agents/skills/<name>/SKILL.md` automatically (auto-create/update and report in the reply), while keeping the skill list lean and high-signal.
 
 ## When to create or update
-- **Only** auto-create project skills when `.agents/` already exists in the repo (or the user explicitly asks) — never auto-create `.agents/skills/` in an uninitialized or third-party repo.
+- **Only** auto-create project skills in repos initialized for this workflow (`.agents/skills/` exists alongside `GEMINI.md`, `HANDOVER.md`, or `.agents/rules/local.md`) or when the user explicitly asks — never auto-create skills in an uninitialized or upstream third-party repo you are only inspecting or patching.
 - **Create** a new skill only when a workflow is **all three**:
   1. Multi-step (3+ steps) or error-prone if done from memory.
   2. Specific to this project/environment (not general coding knowledge).

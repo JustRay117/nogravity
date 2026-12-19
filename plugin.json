@@ -1,0 +1,21 @@
+{
+  "name": "nogravity",
+  "displayName": "nogravity",
+  "version": "1.1.0",
+  "description": "Weightless agent harness for Google Antigravity — rolling handovers, read-only verification, project skills, and deterministic safety hooks.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "JustRay117",
+    "url": "https://github.com/JustRay117"
+  },
+  "homepage": "https://github.com/JustRay117/nogravity",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JustRay117/nogravity"
+  },
+  "suggestedPrompts": [
+    "Run /init-agent-setup to initialize this repository",
+    "Read HANDOVER.md and pick up from Next Steps",
+    "Verify my latest changes with the repo check script"
+  ]
+}

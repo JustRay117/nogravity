@@ -1,0 +1,32 @@
+---
+trigger: always_on
+description: Session handover rule — read HANDOVER.md at the start of a new chat and update it in place after significant changes.
+---
+
+# Session Handover Rule
+
+Maintain a single concise handover file at `HANDOVER.md` (repo root — committed on solo repos, or ignored via `.gitignore` or `.git/info/exclude` on multi-contributor/multi-branch repos to avoid merge conflicts; never include secrets). Keep it under ~150 lines; **update in place** rather than appending logs.
+
+## When to read
+- When starting or resuming project work in a new chat, read `HANDOVER.md` if it exists before asking the user where things stand (skip for pure Q&A unrelated to current repo state).
+- Inside a git work tree (`git rev-parse --is-inside-work-tree`), check staleness before trusting it: if `HANDOVER.md` is tracked and clean, compare `git log -n 1 --format=%h -- HANDOVER.md` against `HEAD` and `git status` (newer commits or uncommitted non-handover edits take precedence).
+- If `HANDOVER.md` is untracked, ignored, or modified, compare its Header commit/timestamp against `HEAD` and `git status` instead. Outside a git repo, skip git checks.
+
+## When to update
+- **Only** update `HANDOVER.md` when it already exists (or the user explicitly asks to create it) — never auto-create `HANDOVER.md` in an uninitialized or third-party repo.
+- Update only after checks pass or when wrapping up (never mid-debugging), when the user asks for a handover, or after significant changes: architecture/design decisions, new/modified features, schema/API changes, config/infra/server/cloud changes, root-cause bug fixes, or unresolved blockers.
+- Prune resolved blockers and outdated completed items when updating so the file stays genuinely under ~150 lines over time.
+- **Do NOT** update it for minor Q&A, quick lookups, or trivial edits.
+
+## Required sections
+1. **Header:** Date/time, git branch, **last verified commit before handover** (do not chase a circular post-commit `HEAD` hash; use `"no commits yet"` on an unborn `HEAD`), and working-tree status (uncommitted/untracked files).
+2. **Current Goal & Status:** 1–3 sentences.
+3. **Completed Changes:** Bulleted, with exact file paths, key functions/symbols, and relevant run logs or infra/cloud actions.
+4. **Key Decisions & Constraints:** Why X was chosen over Y, invariants not to break.
+5. **Known Issues / Blockers:** Exact error messages, failing checks, or alarms.
+6. **Next Steps:** Ordered, immediately actionable items (and decisions waiting on the user).
+7. **Relevant Files to Read First:** Exact paths for a fresh session.
+
+## Safety
+- **Never** include secrets, passwords, API/cloud keys, tokens, or `.env` contents.
+- State only verified facts; mark anything untested or unconfirmed explicitly.
