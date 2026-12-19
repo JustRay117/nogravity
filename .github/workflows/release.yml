@@ -1,0 +1,194 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Validate, package, and release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    env:
+      IS_TAG_PUSH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+      REF_NAME: ${{ github.ref_name }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Validate tag format
+        id: meta
+        run: |
+          set -euo pipefail
+          if [ "$IS_TAG_PUSH" = "true" ]; then
+            TAG="$REF_NAME"
+            if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid SemVer tag: $TAG (expected vMAJOR.MINOR.PATCH[-prerelease])"
+              exit 1
+            fi
+            PRERELEASE="false"
+            if [[ "$TAG" == *-* ]]; then
+              PRERELEASE="true"
+            fi
+          else
+            TAG="dry-run"
+            PRERELEASE="false"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+
+      - name: Validate rules, skills, installer, and monolith sync
+        run: |
+          bash -n install.sh
+          test -x install.sh || { echo "::error::install.sh must be executable"; exit 1; }
+          python3 - <<'PY'
+          import glob, os, pathlib, re, sys
+
+          RULE_BYTE_CAP = 24000
+          errors = []
+
+          if b"\r\n" in pathlib.Path("install.sh").read_bytes():
+              errors.append("install.sh: contains CRLF line endings")
+
+          rules = sorted(glob.glob("config/rules/*.md"))
+          if not rules:
+              errors.append("No rule files found under config/rules/*.md")
+
+          total_rule_bytes = 0
+          for path in rules:
+              raw = open(path, "rb").read()
+              size = len(raw)
+              total_rule_bytes += size
+              if size >= RULE_BYTE_CAP:
+                  errors.append(f"{path}: {size} bytes exceeds {RULE_BYTE_CAP}-byte cap")
+              if b"\r\n" in raw:
+                  errors.append(f"{path}: contains CRLF line endings")
+              text = raw.decode("utf-8")
+              m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+              if not m:
+                  errors.append(f"{path}: missing YAML frontmatter")
+                  continue
+              fm = m.group(1)
+              for key in ("trigger", "description"):
+                  if not re.search(rf"^{key}:\s*\S+", fm, re.M):
+                      errors.append(f"{path}: frontmatter missing '{key}'")
+
+          skills = sorted(glob.glob("config/skills/*/SKILL.md"))
+          if not skills:
+              errors.append("No skill files found under config/skills/*/SKILL.md")
+
+          for path in skills:
+              raw = open(path, "rb").read()
+              if b"\r\n" in raw:
+                  errors.append(f"{path}: contains CRLF line endings")
+              text = raw.decode("utf-8")
+              m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+              if not m:
+                  errors.append(f"{path}: missing YAML frontmatter")
+                  continue
+              fm = m.group(1)
+              for key in ("name", "description"):
+                  if not re.search(rf"^{key}:\s*\S+", fm, re.M):
+                      errors.append(f"{path}: frontmatter missing '{key}'")
+              name_match = re.search(r"^name:\s*(\S+)", fm, re.M)
+              dir_name = os.path.basename(os.path.dirname(path))
+              if name_match and name_match.group(1) != dir_name:
+                  errors.append(f"{path}: frontmatter name '{name_match.group(1)}' != directory '{dir_name}'")
+
+          # Verify ANTIGRAVITY-INIT-SETUP.md Section 6 matches config/ both ways.
+          doc_path = pathlib.Path("ANTIGRAVITY-INIT-SETUP.md")
+          doc_text = doc_path.read_text(encoding="utf-8")
+          blocks = re.findall(
+              r"^### 6\.\d+ `~/\.gemini/config/([^`]+)`[^\n]*\n\n````markdown\n(.*?)\n````",
+              doc_text,
+              re.M | re.S,
+          )
+          embedded = {rel: body.rstrip("\n") for rel, body in blocks}
+          expected = {
+              os.path.relpath(p, "config").replace(os.sep, "/")
+              for p in (rules + skills)
+          }
+          for rel in sorted(expected - set(embedded)):
+              errors.append(f"{doc_path}: missing Section 6 block for config/{rel}")
+          for rel in sorted(set(embedded) - expected):
+              errors.append(f"{doc_path}: Section 6 block '{rel}' has no matching file under config/")
+          for rel in sorted(expected & set(embedded)):
+              src_body = pathlib.Path("config", rel).read_text(encoding="utf-8").rstrip("\n")
+              if embedded[rel] != src_body:
+                  errors.append(f"{doc_path}: Section 6 block '{rel}' drifted from config/{rel}")
+
+          print(
+              f"Checked {len(rules)} rules ({total_rule_bytes} bytes total), "
+              f"{len(skills)} skills, and {len(embedded)} monolith blocks."
+          )
+          if errors:
+              for err in errors:
+                  print(f"::error::{err}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Build release archives and checksums
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          STAGE_NAME="nogravity-${TAG}"
+          STAGE_DIR="$(mktemp -d)/${STAGE_NAME}"
+          mkdir -p "$STAGE_DIR" dist
+
+          cp -a config "$STAGE_DIR/"
+          for file in install.sh README.md ANTIGRAVITY-INIT-SETUP.md LICENSE CHANGELOG.md; do
+            if [ -f "$file" ]; then
+              cp -a "$file" "$STAGE_DIR/"
+            fi
+          done
+
+          STAGE_PARENT="$(dirname "$STAGE_DIR")"
+          tar -C "$STAGE_PARENT" -czf "dist/${STAGE_NAME}.tar.gz" "$STAGE_NAME"
+          (cd "$STAGE_PARENT" && zip -qr "$GITHUB_WORKSPACE/dist/${STAGE_NAME}.zip" "$STAGE_NAME")
+          (cd dist && sha256sum "${STAGE_NAME}.tar.gz" "${STAGE_NAME}.zip" > SHA256SUMS)
+
+          ls -lh dist/
+          cat dist/SHA256SUMS
+
+      - name: Create or update GitHub Release
+        if: env.IS_TAG_PUSH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          ASSETS=(
+            "dist/nogravity-${TAG}.tar.gz"
+            "dist/nogravity-${TAG}.zip"
+            "dist/SHA256SUMS"
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; replacing assets."
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            EXTRA_ARGS=()
+            if [ "$PRERELEASE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "$TAG" \
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
+          fi
