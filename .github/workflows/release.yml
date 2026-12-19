@@ -51,7 +51,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
 
-      - name: Validate rules, skills, plugin, installers, hooks, and 3-way sync
+      - name: Validate rules, skills, plugin, installers, hooks, adapters, and 4-way sync
         env:
           TAG: ${{ steps.meta.outputs.tag }}
         run: |
@@ -78,7 +78,20 @@ jobs:
           errors = []
 
           lf_paths = (
-              ["install.sh", "install.ps1", ".gitattributes", "plugin.json", "hooks.json", "assets/logo.svg", "README.md", "ANTIGRAVITY-INIT-SETUP.md"]
+              [
+                  "install.sh",
+                  "install.ps1",
+                  ".gitattributes",
+                  "plugin.json",
+                  "hooks.json",
+                  "assets/logo.svg",
+                  "README.md",
+                  "ANTIGRAVITY-INIT-SETUP.md",
+                  "adapters/README.md",
+                  "adapters/AGENTS.core.md",
+                  "adapters/claude-code/settings.hooks.json",
+                  "adapters/codex/hooks.json",
+              ]
               + sorted(glob.glob("hooks/*.mjs"))
               + sorted(glob.glob("tests/*.mjs"))
               + sorted(glob.glob("rules/*.md"))
@@ -194,6 +207,44 @@ jobs:
           if pathlib.Path("skills/init-agent-setup/SKILL.md").read_bytes() != pathlib.Path("config/skills/init-agent-setup/SKILL.md").read_bytes():
               errors.append("skills/init-agent-setup/SKILL.md drifted from config/skills/init-agent-setup/SKILL.md")
 
+          # Validate cross-client adapter hook templates
+          for adapter_path in ("adapters/claude-code/settings.hooks.json", "adapters/codex/hooks.json"):
+              try:
+                  adata = json.loads(pathlib.Path(adapter_path).read_text(encoding="utf-8"))
+                  ahooks = adata.get("hooks")
+                  if not isinstance(ahooks, dict) or not ahooks:
+                      errors.append(f"{adapter_path}: missing non-empty 'hooks' object")
+                  else:
+                      for evt in ("PreToolUse", "PostToolUse", "Stop"):
+                          groups = ahooks.get(evt, [])
+                          if not groups:
+                              errors.append(f"{adapter_path}: missing '{evt}' hook definition")
+                          for group in groups:
+                              for h in group.get("hooks", []):
+                                  cmd = h.get("command", "")
+                                  m = re.match(r"^node\s+<NOGRAVITY_DIR>/(\S+)", cmd)
+                                  if not m:
+                                      errors.append(f"{adapter_path} ({evt}): expected 'node <NOGRAVITY_DIR>/...' command, got '{cmd}'")
+                                  elif not pathlib.Path(m.group(1)).is_file():
+                                      errors.append(f"{adapter_path} ({evt}): missing script {m.group(1)}")
+              except Exception as exc:
+                  errors.append(f"{adapter_path}: invalid JSON ({exc})")
+
+          # Verify adapters/AGENTS.core.md matches frontmatter-stripped core rules exactly.
+          core_bodies = []
+          for name in CORE_RULES:
+              raw_text = pathlib.Path("rules", name).read_text(encoding="utf-8")
+              stripped = re.sub(r"^---\n.*?\n---\n+", "", raw_text, count=1, flags=re.S).strip()
+              core_bodies.append(stripped)
+          expected_agents_core = (
+              "<!-- Generated from rules/{handover,skills-policy,verification}.md — edit those source rules instead. -->\n\n"
+              + "\n\n---\n\n".join(core_bodies)
+              + "\n"
+          )
+          actual_agents_core = pathlib.Path("adapters/AGENTS.core.md").read_text(encoding="utf-8")
+          if actual_agents_core != expected_agents_core:
+              errors.append("adapters/AGENTS.core.md drifted from rules/{handover,skills-policy,verification}.md")
+
           # Verify ANTIGRAVITY-INIT-SETUP.md Section 6 matches config/ both ways.
           doc_path = pathlib.Path("ANTIGRAVITY-INIT-SETUP.md")
           doc_text = doc_path.read_text(encoding="utf-8")
@@ -219,7 +270,7 @@ jobs:
           print(
               f"Checked {len(rules)} config rules ({total_rule_bytes} bytes total), "
               f"{len(plugin_rules)} plugin rules, {len(skills)} skill, "
-              f"plugin.json + hooks.json, and {len(embedded)} monolith blocks."
+              f"plugin.json + hooks.json, 2 adapter hook configs + AGENTS.core.md, and {len(embedded)} monolith blocks."
           )
           if errors:
               for err in errors:
@@ -236,7 +287,7 @@ jobs:
           STAGE_DIR="$(mktemp -d)/${STAGE_NAME}"
           mkdir -p "$STAGE_DIR" dist
 
-          for dir in assets config hooks rules skills; do
+          for dir in adapters assets config hooks rules skills; do
             cp -a "$dir" "$STAGE_DIR/"
           done
           for file in plugin.json hooks.json .gitattributes install.sh install.ps1 README.md ANTIGRAVITY-INIT-SETUP.md LICENSE CHANGELOG.md; do

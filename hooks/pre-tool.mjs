@@ -2,16 +2,43 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  SHELL_TOOLS,
   WRITE_TOOLS,
+  detectDestructiveCommand,
   detectSecret,
   extractCommand,
-  extractWritePath,
+  extractEventContext,
+  extractWritePaths,
   extractWriteTexts,
   isMemoryOrRuleFile,
   normalizePath,
   readStdinJson,
   writeJson,
 } from "./lib.mjs";
+
+function emitPreTool(protocol, decision, reason) {
+  if (protocol === "claude") {
+    if (decision === "allow") {
+      // Return empty JSON so we never bypass the host client's own permission prompt.
+      writeJson({});
+      return;
+    }
+    writeJson({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: decision,
+        permissionDecisionReason: reason,
+      },
+    });
+    return;
+  }
+
+  if (decision === "allow") {
+    writeJson({ decision: "allow" });
+  } else {
+    writeJson({ decision, reason });
+  }
+}
 
 function parseSkillsStatus(cwd) {
   if (!cwd) return [];
@@ -82,38 +109,46 @@ function checkGitSkillsGuard(command, cwd) {
 }
 
 const payload = await readStdinJson();
-const toolCall = payload.toolCall || {};
-const toolName = String(toolCall.name || "").toLowerCase();
-const args = toolCall.args || {};
+const { protocol, toolName, args, cwd } = extractEventContext(payload);
 
 if (WRITE_TOOLS.has(toolName)) {
-  const targetPath = extractWritePath(args);
-  if (isMemoryOrRuleFile(targetPath)) {
+  const targetPaths = extractWritePaths(args);
+  const matchedMemoryPath = targetPaths.find((p) => isMemoryOrRuleFile(p));
+  if (matchedMemoryPath) {
     const texts = extractWriteTexts(args);
     for (const text of texts) {
       const secretLabel = detectSecret(text);
       if (secretLabel) {
-        const base = normalizePath(targetPath).split("/").pop() || targetPath;
-        writeJson({
-          decision: "deny",
-          reason: `nogravity secret guard: detected ${secretLabel} in write to ${base}. Keep raw credentials in .env or a secrets manager, never in HANDOVER.md, GEMINI.md, or .agents/.`,
-        });
+        const base = normalizePath(matchedMemoryPath).split("/").pop() || matchedMemoryPath;
+        emitPreTool(
+          protocol,
+          "deny",
+          `nogravity secret guard: detected ${secretLabel} in write to ${base}. Keep raw credentials in .env or a secrets manager, never in HANDOVER.md, GEMINI.md, CLAUDE.md, AGENTS.md, or .agents/.`
+        );
         process.exit(0);
       }
     }
   }
 }
 
-if (toolName === "run_command") {
-  const cwd = payload.cwd || (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : "");
-  const askReason = checkGitSkillsGuard(extractCommand(args), cwd);
+if (SHELL_TOOLS.has(toolName)) {
+  const command = extractCommand(args);
+
+  const destructive = detectDestructiveCommand(command);
+  if (destructive) {
+    emitPreTool(
+      protocol,
+      "ask",
+      `nogravity destructive-command guard: ${destructive}. Confirm before running this command.`
+    );
+    process.exit(0);
+  }
+
+  const askReason = checkGitSkillsGuard(command, cwd);
   if (askReason) {
-    writeJson({
-      decision: "ask",
-      reason: askReason,
-    });
+    emitPreTool(protocol, "ask", askReason);
     process.exit(0);
   }
 }
 
-writeJson({ decision: "allow" });
+emitPreTool(protocol, "allow");

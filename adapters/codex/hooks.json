@@ -1,0 +1,40 @@
+{
+  "description": "nogravity deterministic safety and verification hooks for OpenAI Codex",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node <NOGRAVITY_DIR>/hooks/pre-tool.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node <NOGRAVITY_DIR>/hooks/post-tool.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node <NOGRAVITY_DIR>/hooks/stop-verify.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

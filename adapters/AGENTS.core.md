@@ -1,0 +1,68 @@
+<!-- Generated from rules/{handover,skills-policy,verification}.md — edit those source rules instead. -->
+
+# Session Handover Rule
+
+Maintain a single concise handover file at `HANDOVER.md` (repo root — committed on solo repos, or ignored via `.gitignore` or `.git/info/exclude` on multi-contributor/multi-branch repos to avoid merge conflicts; never include secrets). Keep it under ~150 lines; **update in place** rather than appending logs.
+
+## When to read
+- When starting or resuming project work in a new chat, read `HANDOVER.md` if it exists before asking the user where things stand (skip for pure Q&A unrelated to current repo state).
+- Inside a git work tree (`git rev-parse --is-inside-work-tree`), check staleness before trusting it: if `HANDOVER.md` is tracked and clean, compare `git log -n 1 --format=%h -- HANDOVER.md` against `HEAD` and `git status` (newer commits or uncommitted non-handover edits take precedence).
+- If `HANDOVER.md` is untracked, ignored, or modified, compare its Header commit/timestamp against `HEAD` and `git status` instead. Outside a git repo, skip git checks.
+
+## When to update
+- **Only** update `HANDOVER.md` when it already exists (or the user explicitly asks to create it) — never auto-create `HANDOVER.md` in an uninitialized or third-party repo.
+- Update only after checks pass or when wrapping up (never mid-debugging), when the user asks for a handover, or after significant changes: architecture/design decisions, new/modified features, schema/API changes, config/infra/server/cloud changes, root-cause bug fixes, or unresolved blockers.
+- Prune resolved blockers and outdated completed items when updating so the file stays genuinely under ~150 lines over time.
+- After solving a non-obvious bug or recurring trap, optionally log a 1-line **Solved Gotcha** (`[YYYY-MM-DD] symptom -> root cause -> fix / dead end`, no secrets) in `.agents/rules/local.md` (machine/private) or `GEMINI.md` **Lessons already paid for** (project-wide) — only if that file already exists.
+- **Do NOT** update it for minor Q&A, quick lookups, or trivial edits.
+
+## Required sections
+1. **Header:** Date/time, git branch, **last verified commit before handover** (do not chase a circular post-commit `HEAD` hash; use `"no commits yet"` on an unborn `HEAD`), and working-tree status (uncommitted/untracked files).
+2. **Current Goal & Status:** 1–3 sentences.
+3. **Completed Changes:** Bulleted, with exact file paths, key functions/symbols, and relevant run logs or infra/cloud actions.
+4. **Key Decisions & Constraints:** Why X was chosen over Y, invariants not to break.
+5. **Known Issues / Blockers:** Exact error messages, failing checks, or alarms.
+6. **Next Steps:** Ordered, immediately actionable items (and decisions waiting on the user).
+7. **Relevant Files to Read First:** Exact paths for a fresh session.
+
+## Safety
+- **Never** include secrets, passwords, API/cloud keys, tokens, or `.env` contents.
+- State only verified facts; mark anything untested or unconfirmed explicitly.
+
+---
+
+# Project Skills Policy
+
+Maintain reusable project runbooks under `.agents/skills/<name>/SKILL.md` automatically (auto-create/update and report in the reply), while keeping the skill list lean and high-signal.
+
+## When to create or update
+- **Only** auto-create project skills in repos initialized for this workflow (`.agents/skills/` exists alongside `GEMINI.md`, `HANDOVER.md`, or `.agents/rules/local.md`) or when the user explicitly asks — never auto-create skills in an uninitialized or upstream third-party repo you are only inspecting or patching.
+- **Create** a new skill only when a workflow is **all three**:
+  1. Multi-step (3+ steps) or error-prone if done from memory.
+  2. Specific to this project/environment (not general coding knowledge).
+  3. Clearly repeatable (ops runbooks, migrations, release/verification flows, troubleshooting procedures).
+- **Update** an existing skill in place whenever a newly discovered edge case, flag, or bug fix changes its steps — never create duplicate/overlapping skills.
+- **Do NOT** create a skill for one-off tasks, simple Q&A, or single-command lookups.
+
+## Required format & safety
+- Path: `.agents/skills/<lowercase-hyphen-name>/SKILL.md`
+- YAML frontmatter with `name` and a third-person `description` stating **what** it does and **when** to trigger it.
+- Keep concise (~50–100 lines): safety rules, ordered steps, and an explicit **verification step**.
+- **Never** include secrets, passwords, API/cloud keys, tokens, or real server names/IPs — use generic placeholders (`<name>`, `<user>@<host>`).
+- Do not `git add` or commit newly auto-created or updated `.agents/skills/` files until the user reviews them.
+- Always mention any created or updated skill file in your response so the user can review it.
+
+---
+
+# Verification Before Completion
+
+Never claim a bug is fixed, tests pass, or a change is complete without fresh verification evidence observed **after** the final edit.
+
+## Rules
+- **Run before claiming:** After finishing edits to code, scripts, or configs, run the relevant read-only verification command in the current turn and check its actual exit code and output before reporting success.
+- **Prefer `./check.sh` / `./check.ps1`:** If `./check.sh` (or `./check.ps1` on Windows) exists in the repo root, run it before wrapping up (or run the narrowest targeted test/lint/build command during iteration, then the repo check script at the end). If neither exists, run the repo's appropriate native check (tests, linter, typecheck, `bash -n`, `terraform validate`, etc.).
+- **No stale passes:** Any edit made *after* a passing run invalidates that pass — re-run the check before declaring completion (updating `HANDOVER.md` after code checks pass does not invalidate code verification).
+- **Report concisely:** Cite the command run and a concise pass/fail/skip summary (do not dump raw passing logs; include relevant error output only when a check fails).
+- **Be explicit when unverified:** If verification cannot be run (missing local tool, no test suite, sandbox restriction, or external/production environment) — or if `./check.sh` / `./check.ps1` exits `0` with all checks `SKIP` — treat it as **unverified** (not a pass) and explicitly state what was not verified and why.
+- **Stay non-destructive:** Never run auto-fixers (`--fix`), deploys, migrations, or production mutations just to verify without explicit user confirmation.
+- **Skip non-code turns:** Do not run verification commands for pure Q&A, explanations, or planning turns, and skip full code checks for pure prose/markdown edits unless a doc, link, or frontmatter check applies.

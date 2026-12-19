@@ -1,0 +1,71 @@
+# Cross-Client Adapters
+
+`nogravity` is native-first for **Google Antigravity**, but its core conventions (`AGENTS.md`, `HANDOVER.md`, `.agents/skills/`, `./check.sh` / `./check.ps1`) and zero-dependency Node hooks (`hooks/*.mjs`) are portable.
+
+The hook scripts auto-detect the host client protocol at runtime:
+
+- **Antigravity:** reads `toolCall`, `conversationId`, `terminationReason`, `continuationActive` and emits `{"decision": "allow" | "deny" | "ask" | "continue", "reason": ...}`.
+- **Claude Code & OpenAI Codex CLI:** reads `hook_event_name`, `tool_name`, `tool_input`, `tool_response`, `session_id`, `stop_hook_active` and emits:
+  - `PreToolUse`: `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny" | "ask", "permissionDecisionReason": "..."}}` (or `{}` when no guardrail trips, so normal client permission prompts are never bypassed).
+  - `PostToolUse`: `{}` (tracks edited code files and clears them only on passing read-only verification commands).
+  - `Stop`: `{"decision": "block", "reason": "..."}` once when code edits remain unverified, or `{}` when clean / when `stop_hook_active` is `true`.
+
+`adapters/` is never copied into Antigravity's plugin install, so Antigravity users pay zero extra bytes.
+
+---
+
+## Claude Code
+
+1. **Core rules** (Claude Code loads `~/.claude/rules/*.md` unconditionally when no `paths` frontmatter is set and ignores unknown frontmatter keys):
+   ```bash
+   mkdir -p ~/.claude/rules ~/.claude/skills/init-agent-setup
+   cp -n rules/handover.md rules/skills-policy.md rules/verification.md ~/.claude/rules/
+   cp -n skills/init-agent-setup/SKILL.md ~/.claude/skills/init-agent-setup/
+   ```
+   *(Alternatively, append `adapters/AGENTS.core.md` to `~/.claude/CLAUDE.md`.)*
+
+2. **Deterministic hooks (requires Node.js 18+):**
+   Merge the `"hooks"` block from `adapters/claude-code/settings.hooks.json` into `~/.claude/settings.json`, replacing `<NOGRAVITY_DIR>` with the absolute path to your `nogravity` checkout (forward slashes work on Windows too, e.g., `C:/Users/<you>/nogravity`).
+
+---
+
+## OpenAI Codex CLI
+
+1. **Core rules & skill:**
+   ```bash
+   mkdir -p ~/.codex ~/.agents/skills/init-agent-setup
+   cp -n adapters/AGENTS.core.md ~/.codex/AGENTS.md
+   cp -n skills/init-agent-setup/SKILL.md ~/.agents/skills/init-agent-setup/
+   ```
+   *(If `~/.codex/AGENTS.md` already exists, append `adapters/AGENTS.core.md` instead of overwriting.)*
+
+2. **Deterministic hooks (requires Node.js 18+):**
+   Copy `adapters/codex/hooks.json` to `~/.codex/hooks.json` (or merge into an existing `hooks.json`), replacing `<NOGRAVITY_DIR>` with your checkout path, then approve the hook trust prompt in Codex.
+
+---
+
+## OpenCode
+
+OpenCode natively reads `~/.config/opencode/AGENTS.md` and `~/.agents/skills/`:
+
+```bash
+mkdir -p ~/.config/opencode ~/.agents/skills/init-agent-setup
+cp -n adapters/AGENTS.core.md ~/.config/opencode/AGENTS.md
+cp -n skills/init-agent-setup/SKILL.md ~/.agents/skills/init-agent-setup/
+```
+
+*(If `~/.config/opencode/AGENTS.md` already exists, append `adapters/AGENTS.core.md` instead of overwriting.)*
+
+---
+
+## Cursor
+
+Cursor supports root `AGENTS.md` and `.agents/skills/` directly. For global or per-repo rule reuse:
+
+- Copy `adapters/AGENTS.core.md` into your project `AGENTS.md` (or User Rules), and copy `skills/init-agent-setup/SKILL.md` into `.agents/skills/init-agent-setup/` when bootstrapping repos.
+
+---
+
+## Keeping `adapters/AGENTS.core.md` in Sync
+
+Never edit `adapters/AGENTS.core.md` directly — edit `rules/{handover,skills-policy,verification}.md` (and `config/rules/`) instead. CI in `.github/workflows/release.yml` verifies exact sync across all copies.

@@ -16,6 +16,7 @@ Maintain a single concise handover file at `HANDOVER.md` (repo root — committe
 - **Only** update `HANDOVER.md` when it already exists (or the user explicitly asks to create it) — never auto-create `HANDOVER.md` in an uninitialized or third-party repo.
 - Update only after checks pass or when wrapping up (never mid-debugging), when the user asks for a handover, or after significant changes: architecture/design decisions, new/modified features, schema/API changes, config/infra/server/cloud changes, root-cause bug fixes, or unresolved blockers.
 - Prune resolved blockers and outdated completed items when updating so the file stays genuinely under ~150 lines over time.
+- After solving a non-obvious bug or recurring trap, optionally log a 1-line **Solved Gotcha** (`[YYYY-MM-DD] symptom -> root cause -> fix / dead end`, no secrets) in `.agents/rules/local.md` (machine/private) or `GEMINI.md` **Lessons already paid for** (project-wide) — only if that file already exists.
 - **Do NOT** update it for minor Q&A, quick lookups, or trivial edits.
 
 ## Required sections

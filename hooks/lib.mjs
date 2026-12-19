@@ -3,11 +3,26 @@ import os from "node:os";
 import path from "node:path";
 
 export const WRITE_TOOLS = new Set([
+  // Antigravity
   "write_file",
   "edit_file",
   "write_to_file",
   "replace_file_content",
   "multi_replace_file_content",
+  // Claude Code / Codex / OpenCode
+  "write",
+  "edit",
+  "multiedit",
+  "notebookedit",
+  "apply_patch",
+]);
+
+export const SHELL_TOOLS = new Set([
+  "run_command",
+  "bash",
+  "shell",
+  "exec_command",
+  "terminal",
 ]);
 
 const NON_CODE_EXTS = new Set([
@@ -80,6 +95,62 @@ const VERIFICATION_PATTERNS = [
 
 const MUTATING_VERIFY_FLAGS = /(?:^|\s)(?:--fix|--write|-w)(?:\s|$)/;
 
+const DANGEROUS_RM_TARGETS = new Set([
+  "/",
+  "/*",
+  ".",
+  "./",
+  "./*",
+  "..",
+  "../",
+  "*",
+  "~",
+  "~/",
+  "~/*",
+  "$home",
+  "${home}",
+  "$home/",
+  "${home}/",
+  "$home/*",
+  "${home}/*",
+  "$env:userprofile",
+  "$env:userprofile/",
+  "%userprofile%",
+  "%userprofile%/",
+  "/etc",
+  "/usr",
+  "/var",
+  "/bin",
+  "/sbin",
+  "/lib",
+  "/lib64",
+  "/boot",
+  "/dev",
+  "/proc",
+  "/sys",
+  "/root",
+  "/home",
+  "/users",
+  "/opt",
+  "/applications",
+  "/system",
+  "/library",
+  "c:",
+  "c:/",
+  "c:/*",
+  "c:/windows",
+  "c:/users",
+  "c:/program files",
+  "c:/program files (x86)",
+]);
+
+const GIT_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
+const WRAPPER_CMDS = new Set(["sudo", "env", "command", "nohup", "time"]);
+const SUDO_VALUE_FLAGS = new Set(["-u", "-g", "-h", "-p", "-C", "-T"]);
+const SUBSHELL_CMDS = new Set(["sh", "bash", "zsh", "dash", "ksh", "powershell", "pwsh", "cmd"]);
+const DB_CLI_CMDS = new Set(["psql", "mysql", "mariadb", "sqlite3", "sqlcmd", "mongosh", "redis-cli"]);
+const RM_WIN_CMDS = new Set(["remove-item", "ri", "del", "erase", "rd", "rmdir"]);
+
 export async function readStdinJson() {
   const chunks = [];
   for await (const chunk of process.stdin) {
@@ -102,13 +173,76 @@ export function normalizePath(p) {
   return String(p || "").replace(/\\/g, "/");
 }
 
+export function detectClientProtocol(payload = {}) {
+  if (
+    typeof payload.hook_event_name === "string" ||
+    typeof payload.tool_name === "string" ||
+    payload.tool_input !== undefined ||
+    payload.stop_hook_active !== undefined ||
+    (typeof payload.session_id === "string" &&
+      !payload.conversationId &&
+      !payload.toolCall &&
+      !payload.terminationReason)
+  ) {
+    return "claude";
+  }
+  return "antigravity";
+}
+
+export function extractEventContext(payload = {}) {
+  const protocol = detectClientProtocol(payload);
+  const toolCall = payload.toolCall || {};
+  const toolName = String(toolCall.name || payload.tool_name || "").toLowerCase();
+  const args = toolCall.args || payload.tool_input || {};
+  const cwd = payload.cwd || (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : "");
+
+  const resp = payload.tool_response;
+  let hadError = Boolean(payload.error && String(payload.error).trim().length > 0) || payload.is_error === true;
+  if (!hadError && resp && typeof resp === "object") {
+    if (
+      resp.is_error === true ||
+      resp.isError === true ||
+      (typeof resp.exit_code === "number" && resp.exit_code !== 0) ||
+      (typeof resp.exitCode === "number" && resp.exitCode !== 0) ||
+      (typeof resp.error === "string" && resp.error.trim().length > 0)
+    ) {
+      hadError = true;
+    }
+  }
+
+  return { protocol, toolName, args, cwd, hadError };
+}
+
 export function extractWritePath(args = {}) {
-  return String(args.Path || args.TargetFile || args.file_path || args.path || "");
+  return String(args.Path || args.TargetFile || args.file_path || args.notebook_path || args.path || "");
+}
+
+export function extractWritePaths(args = {}) {
+  const direct = extractWritePath(args);
+  if (direct) return [direct];
+  const patchText = typeof args.patch === "string" ? args.patch : typeof args.input === "string" ? args.input : "";
+  if (!patchText) return [];
+  const paths = [];
+  for (const match of patchText.matchAll(/^\*\*\*\s+(?:Add|Update)\s+File:\s*(.+)$/gm)) {
+    const p = match[1].trim();
+    if (p && !paths.includes(p)) paths.push(p);
+  }
+  return paths;
 }
 
 export function extractWriteTexts(args = {}) {
   const texts = [];
-  for (const key of ["Content", "CodeContent", "Replacement", "ReplacementContent"]) {
+  for (const key of [
+    "Content",
+    "CodeContent",
+    "Replacement",
+    "ReplacementContent",
+    "content",
+    "new_string",
+    "new_source",
+    "patch",
+    "input",
+  ]) {
     if (typeof args[key] === "string" && args[key].length > 0) {
       texts.push(args[key]);
     }
@@ -117,6 +251,13 @@ export function extractWriteTexts(args = {}) {
     for (const edit of args.Edits) {
       if (edit && typeof edit.Replacement === "string" && edit.Replacement.length > 0) {
         texts.push(edit.Replacement);
+      }
+    }
+  }
+  if (Array.isArray(args.edits)) {
+    for (const edit of args.edits) {
+      if (edit && typeof edit.new_string === "string" && edit.new_string.length > 0) {
+        texts.push(edit.new_string);
       }
     }
   }
@@ -131,7 +272,7 @@ export function extractWriteTexts(args = {}) {
 }
 
 export function extractCommand(args = {}) {
-  return String(args.CommandLine || args.command || "");
+  return String(args.CommandLine || args.command || args.cmd || "");
 }
 
 export function detectSecret(text) {
@@ -147,14 +288,28 @@ export function isMemoryOrRuleFile(filePath) {
   const norm = normalizePath(filePath).toLowerCase();
   if (!norm) return false;
   const base = norm.split("/").pop() || "";
-  if (base === "handover.md" || base === "gemini.md" || base === "agents.md") {
+  if (
+    base === "handover.md" ||
+    base === "gemini.md" ||
+    base === "agents.md" ||
+    base === "claude.md" ||
+    base === "claude.local.md"
+  ) {
     return true;
   }
   return (
     norm.includes("/.agents/") ||
     norm.startsWith(".agents/") ||
     norm.includes("/.gemini/config/rules/") ||
-    norm.includes("/.gemini/config/skills/")
+    norm.includes("/.gemini/config/skills/") ||
+    norm.includes("/.claude/rules/") ||
+    norm.startsWith(".claude/rules/") ||
+    norm.includes("/.claude/skills/") ||
+    norm.startsWith(".claude/skills/") ||
+    norm.includes("/.codex/") ||
+    norm.startsWith(".codex/") ||
+    norm.includes("/.cursor/rules/") ||
+    norm.startsWith(".cursor/rules/")
   );
 }
 
@@ -198,8 +353,327 @@ export function isVerificationCommand(command) {
   return VERIFICATION_PATTERNS.some((re) => re.test(cmd));
 }
 
+export function splitShellSegments(command) {
+  const input = String(command || "");
+  const segments = [];
+  let tokens = [];
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+
+  const pushToken = () => {
+    if (current.length > 0) {
+      tokens.push(current);
+      current = "";
+    }
+  };
+  const pushSegment = () => {
+    pushToken();
+    if (tokens.length > 0) {
+      segments.push(tokens);
+      tokens = [];
+    }
+  };
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    const next = input[i + 1] || "";
+
+    if (inSingle) {
+      if (ch === "'") {
+        inSingle = false;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+
+    if (inDouble) {
+      if (ch === "\\" && (next === '"' || next === "\\")) {
+        current += next;
+        i++;
+      } else if (ch === '"') {
+        inDouble = false;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+
+    if (ch === "'") {
+      inSingle = true;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      continue;
+    }
+    if (ch === "\\" && /[\s;|&"']/.test(next)) {
+      current += next;
+      i++;
+      continue;
+    }
+    if (ch === "\n" || ch === "\r" || ch === ";") {
+      pushSegment();
+      continue;
+    }
+    if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
+      pushSegment();
+      i++;
+      continue;
+    }
+    if (ch === "|") {
+      pushSegment();
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      pushToken();
+      continue;
+    }
+    current += ch;
+  }
+  pushSegment();
+  return segments;
+}
+
+function cmdBasename(token) {
+  const norm = normalizePath(token).toLowerCase();
+  const base = norm.split("/").pop() || "";
+  return base.replace(/\.(?:exe|cmd|bat|ps1)$/, "");
+}
+
+function stripLeadingWrappers(tokens) {
+  let idx = 0;
+  while (idx < tokens.length) {
+    const tok = tokens[idx];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) {
+      idx++;
+      continue;
+    }
+    const base = cmdBasename(tok);
+    if (!WRAPPER_CMDS.has(base)) break;
+    idx++;
+    while (idx < tokens.length && tokens[idx].startsWith("-")) {
+      const flag = tokens[idx];
+      idx++;
+      if (base === "sudo" && SUDO_VALUE_FLAGS.has(flag) && idx < tokens.length) {
+        idx++;
+      }
+    }
+  }
+  return tokens.slice(idx);
+}
+
+function isDangerousRmTarget(rawTarget) {
+  const norm = normalizePath(rawTarget).trim().toLowerCase();
+  if (!norm) return false;
+  const collapsed = norm.replace(/\/{2,}/g, "/");
+  const trimmed = collapsed.length > 1 ? collapsed.replace(/\/+$/, "") : collapsed;
+  if (DANGEROUS_RM_TARGETS.has(collapsed) || DANGEROUS_RM_TARGETS.has(trimmed)) {
+    return true;
+  }
+  if (/^\/[^/]+\/\*$/.test(collapsed)) {
+    const parent = collapsed.slice(0, -2);
+    if (DANGEROUS_RM_TARGETS.has(parent)) return true;
+  }
+  return false;
+}
+
+function checkGitDestructive(args) {
+  let i = 0;
+  while (i < args.length) {
+    const tok = args[i];
+    if (GIT_VALUE_FLAGS.has(tok)) {
+      i += 2;
+      continue;
+    }
+    if (tok.startsWith("-")) {
+      i++;
+      continue;
+    }
+    break;
+  }
+  if (i >= args.length) return null;
+
+  const sub = args[i].toLowerCase();
+  const rest = args.slice(i + 1);
+
+  if (sub === "push") {
+    const hasHardForce = rest.some(
+      (t) =>
+        t === "--force" ||
+        t === "-f" ||
+        (/^-[a-zA-Z]+$/.test(t) && !t.startsWith("--") && t.includes("f"))
+    );
+    if (hasHardForce) {
+      return "git push --force / -f rewrites remote history";
+    }
+    const hasLease = rest.some((t) => t === "--force-with-lease" || t.startsWith("--force-with-lease="));
+    const hasDelete = rest.some((t) => t === "--delete" || t === "-d");
+    const targetsProtected = rest.some((t) => /^(?:refs\/heads\/)?(?:main|master)$/i.test(t) || /:(?:refs\/heads\/)?(?:main|master)$/i.test(t));
+    if (hasLease && targetsProtected) {
+      return "git push --force-with-lease targeting main/master";
+    }
+    if (hasDelete && targetsProtected) {
+      return "git push --delete targeting main/master";
+    }
+    if (rest.some((t) => /^\+/.test(t) || /^:(?:refs\/heads\/)?(?:main|master)$/i.test(t))) {
+      return "git push refspec force-updates or deletes a remote branch";
+    }
+    return null;
+  }
+
+  if (sub === "reset") {
+    if (rest.includes("--hard")) {
+      return "git reset --hard discards uncommitted tracked changes";
+    }
+    return null;
+  }
+
+  if (sub === "clean") {
+    const isDryRun = rest.some((t) => t === "-n" || t === "--dry-run" || (/^-[a-zA-Z]+$/.test(t) && t.includes("n")));
+    const isForce = rest.some((t) => t === "--force" || t === "-f" || (/^-[a-zA-Z]+$/.test(t) && t.includes("f")));
+    if (isForce && !isDryRun) {
+      return "git clean -f permanently deletes untracked files";
+    }
+    return null;
+  }
+
+  if (sub === "checkout") {
+    if (rest.some((t) => t === "-f" || t === "--force")) {
+      return "git checkout --force discards local modifications";
+    }
+    const dashDash = rest.indexOf("--");
+    if (dashDash >= 0 && rest.slice(dashDash + 1).some((t) => t === "." || t === "./")) {
+      return "git checkout -- . discards all unstaged changes";
+    }
+    if (rest.length === 1 && (rest[0] === "." || rest[0] === "./")) {
+      return "git checkout . discards all unstaged changes";
+    }
+    return null;
+  }
+
+  if (sub === "restore") {
+    const isStagedOnly =
+      rest.some((t) => t === "--staged" || t === "-S") &&
+      !rest.some((t) => t === "--worktree" || t === "-W");
+    if (!isStagedOnly && rest.some((t) => t === "." || t === "./")) {
+      return "git restore . discards unstaged workspace edits";
+    }
+    return null;
+  }
+
+  if (sub === "branch") {
+    if (rest.some((t) => t === "-D")) {
+      return "git branch -D force-deletes a branch without checking merge status";
+    }
+    return null;
+  }
+
+  if (sub === "stash") {
+    if (rest[0] && rest[0].toLowerCase() === "clear") {
+      return "git stash clear permanently deletes all stashed work";
+    }
+    return null;
+  }
+
+  return null;
+}
+
+export function detectDestructiveCommand(command, depth = 0) {
+  const segments = splitShellSegments(command);
+  for (const rawSeg of segments) {
+    const seg = stripLeadingWrappers(rawSeg);
+    if (seg.length === 0) continue;
+
+    const base = cmdBasename(seg[0]);
+    const args = seg.slice(1);
+
+    if (depth < 1 && SUBSHELL_CMDS.has(base)) {
+      for (let i = 0; i < args.length - 1; i++) {
+        const flag = args[i].toLowerCase();
+        if (flag === "-c" || flag === "/c" || flag === "-command" || flag === "-lc") {
+          const inner = detectDestructiveCommand(args[i + 1], depth + 1);
+          if (inner) return inner;
+        }
+      }
+    }
+
+    if (base === "git") {
+      const hit = checkGitDestructive(args);
+      if (hit) return hit;
+      continue;
+    }
+
+    if (base === "rm") {
+      if (args.includes("--no-preserve-root")) {
+        return "rm --no-preserve-root can wipe the filesystem";
+      }
+      const isRecursive = args.some(
+        (t) =>
+          t === "--recursive" ||
+          (/^-[a-zA-Z]+$/.test(t) && (t.includes("r") || t.includes("R")))
+      );
+      if (isRecursive) {
+        const targets = [];
+        let afterDoubleDash = false;
+        for (const t of args) {
+          if (!afterDoubleDash && t === "--") {
+            afterDoubleDash = true;
+            continue;
+          }
+          if (!afterDoubleDash && t.startsWith("-")) continue;
+          targets.push(t);
+        }
+        const bad = targets.find((t) => isDangerousRmTarget(t));
+        if (bad) {
+          return `recursive rm targets broad or system path '${bad}'`;
+        }
+      }
+      continue;
+    }
+
+    if (RM_WIN_CMDS.has(base)) {
+      const lowerArgs = args.map((a) => a.toLowerCase());
+      const isRecursive = lowerArgs.some((a) => a === "-recurse" || a === "/s" || a === "-r");
+      if (isRecursive) {
+        const targets = args.filter((a) => !a.startsWith("-") && !a.startsWith("/"));
+        const bad = targets.find((t) => isDangerousRmTarget(t));
+        if (bad) {
+          return `recursive ${seg[0]} targets broad or system path '${bad}'`;
+        }
+      }
+      continue;
+    }
+
+    if (base === "mkfs" || base.startsWith("mkfs.") || base === "wipefs") {
+      return `${base} formats or wipes a storage device`;
+    }
+
+    if (base === "dd") {
+      const ofArg = args.find((a) => /^of=\/dev\//i.test(a) && !/^of=\/dev\/null$/i.test(a));
+      if (ofArg) {
+        return `dd writing directly to block device (${ofArg})`;
+      }
+      continue;
+    }
+
+    if (DB_CLI_CMDS.has(base)) {
+      const joined = args.join(" ");
+      if (/\b(?:DROP\s+(?:DATABASE|SCHEMA|TABLE)|TRUNCATE\s+TABLE)\b/i.test(joined)) {
+        return `destructive SQL statement (DROP/TRUNCATE) via ${base}`;
+      }
+      if (base === "redis-cli" && /\b(?:FLUSHALL|FLUSHDB)\b/i.test(joined)) {
+        return `destructive Redis command (FLUSHALL/FLUSHDB) via ${base}`;
+      }
+    }
+  }
+  return null;
+}
+
 export function getStateFile(payload = {}) {
-  const convId = String(payload.conversationId || "default").replace(/[^a-zA-Z0-9._-]/g, "_");
+  const rawId = payload.conversationId || payload.session_id || "default";
+  const convId = String(rawId).replace(/[^a-zA-Z0-9._-]/g, "_");
   if (payload.artifactDirectoryPath) {
     return path.join(payload.artifactDirectoryPath, "scratch", `.nogravity-verify-${convId}.json`);
   }

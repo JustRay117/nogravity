@@ -118,6 +118,64 @@ test("pre-tool asks before staging or committing .agents/skills/ changes (but al
   assert.equal(r4.decision, "ask");
 });
 
+test("pre-tool asks on destructive git, filesystem, disk, and DB commands without false positives", () => {
+  const shouldAsk = [
+    "git push --force origin feat",
+    "git push -f origin main",
+    "git push --force-with-lease origin main",
+    "git push --delete origin master",
+    "git reset --hard HEAD~1",
+    "git clean -fd",
+    "git checkout -- .",
+    "git checkout .",
+    "git restore .",
+    "git branch -D feature-x",
+    "git stash clear",
+    "sudo rm -rf /",
+    "rm -rf ~/",
+    "rm -rf $HOME",
+    "rm -rf .",
+    "Remove-Item -Recurse -Force C:\\",
+    "rmdir /s /q C:\\Users",
+    "dd if=/dev/zero of=/dev/sda bs=1M",
+    'psql -c "DROP TABLE users;"',
+    'bash -c "git reset --hard"',
+    "git status && git clean -fdx",
+  ];
+
+  for (const cmd of shouldAsk) {
+    const res = runHook("hooks/pre-tool.mjs", {
+      cwd: ROOT,
+      toolCall: { name: "run_command", args: { CommandLine: cmd } },
+    });
+    assert.equal(res.decision, "ask", `Expected 'ask' for: ${cmd}`);
+    assert.match(res.reason, /destructive-command guard/);
+  }
+
+  const shouldAllow = [
+    "git push --force-with-lease origin feat/branch",
+    "git push origin main",
+    "git clean -nfd",
+    "git restore --staged .",
+    "git checkout main",
+    "git checkout -b feat/new",
+    "git branch -d merged-branch",
+    "rm -rf /tmp/nogravity-test-123",
+    "rm -rf dist",
+    'git commit -m "guard against rm -rf / and git reset --hard"',
+    'echo "git push --force && DROP DATABASE prod"',
+    "dd if=/dev/zero of=/dev/null bs=1M count=1",
+  ];
+
+  for (const cmd of shouldAllow) {
+    const res = runHook("hooks/pre-tool.mjs", {
+      cwd: ROOT,
+      toolCall: { name: "run_command", args: { CommandLine: cmd } },
+    });
+    assert.equal(res.decision, "allow", `Expected 'allow' for: ${cmd}`);
+  }
+});
+
 test("post-tool + stop-verify catches unverified code edits, ignores HANDOVER.md, clears on pass, and never loops", () => {
   const repoDir = makeTempDir("nogravity-repo-");
   const artifactDir = makeTempDir("nogravity-art-");
@@ -293,5 +351,131 @@ test("stop-verify prefers ./check.ps1 when only check.ps1 exists", () => {
   } finally {
     fs.rmSync(repoDir, { recursive: true, force: true });
     fs.rmSync(artifactDir, { recursive: true, force: true });
+  }
+});
+
+test("dual-protocol support works for Claude Code and Codex payloads (PreToolUse, PostToolUse, Stop)", () => {
+  const repoDir = makeTempDir("nogravity-claude-");
+  const sessionId = `claude-sess-${Date.now()}`;
+  const statePath = path.join(os.tmpdir(), "nogravity-hooks", `${sessionId}.json`);
+  const fakeAwsKey = "AKIA" + "IOSFODNN7EXAMPLE";
+
+  try {
+    fs.writeFileSync(path.join(repoDir, "check.sh"), "#!/usr/bin/env bash\nexit 0\n");
+
+    // 1. PreToolUse secret deny on CLAUDE.md uses hookSpecificOutput
+    const denyRes = runHook("hooks/pre-tool.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "PreToolUse",
+      tool_name: "Write",
+      tool_input: {
+        file_path: path.join(repoDir, "CLAUDE.md"),
+        content: `AWS=${fakeAwsKey}\n`,
+      },
+    });
+    assert.equal(denyRes.hookSpecificOutput?.hookEventName, "PreToolUse");
+    assert.equal(denyRes.hookSpecificOutput?.permissionDecision, "deny");
+    assert.match(denyRes.hookSpecificOutput?.permissionDecisionReason, /AWS access key ID/);
+
+    // 2. PreToolUse Codex apply_patch secret deny on HANDOVER.md
+    const patchDeny = runHook("hooks/pre-tool.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "PreToolUse",
+      tool_name: "apply_patch",
+      tool_input: {
+        patch: `*** Begin Patch\n*** Update File: HANDOVER.md\n+${fakeAwsKey}\n*** End Patch`,
+      },
+    });
+    assert.equal(patchDeny.hookSpecificOutput?.permissionDecision, "deny");
+
+    // 3. PreToolUse destructive Bash command asks via hookSpecificOutput
+    const askRes = runHook("hooks/pre-tool.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "git reset --hard" },
+    });
+    assert.equal(askRes.hookSpecificOutput?.permissionDecision, "ask");
+
+    // 4. PreToolUse safe Bash returns empty {} (never bypasses client permissions)
+    const allowRes = runHook("hooks/pre-tool.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "PreToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "git status" },
+    });
+    assert.deepEqual(allowRes, {});
+
+    // 5. PostToolUse Edit marks dirty -> Stop returns {"decision": "block"}
+    runHook("hooks/post-tool.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "PostToolUse",
+      tool_name: "Edit",
+      tool_input: {
+        file_path: path.join(repoDir, "app.py"),
+        new_string: "print('ok')\n",
+      },
+      tool_response: { is_error: false },
+    });
+    const stopBlock = runHook("hooks/stop-verify.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "Stop",
+      stop_hook_active: false,
+    });
+    assert.equal(stopBlock.decision, "block");
+    assert.match(stopBlock.reason, /app\.py/);
+    assert.match(stopBlock.reason, /\.\/check\.sh/);
+
+    // 6. stop_hook_active=true returns {} (never loops)
+    const stopLoopGuard = runHook("hooks/stop-verify.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "Stop",
+      stop_hook_active: true,
+    });
+    assert.deepEqual(stopLoopGuard, {});
+
+    // 7. Failed Bash verification (exit_code != 0) keeps dirty state
+    runHook("hooks/post-tool.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "PostToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "./check.sh" },
+      tool_response: { exit_code: 1 },
+    });
+    const stopStillDirty = runHook("hooks/stop-verify.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "Stop",
+      stop_hook_active: false,
+    });
+    assert.equal(stopStillDirty.decision, "block");
+
+    // 8. Passing Bash verification clears dirty state -> Stop returns {}
+    runHook("hooks/post-tool.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "PostToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "./check.sh" },
+      tool_response: { exit_code: 0 },
+    });
+    const stopClean = runHook("hooks/stop-verify.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "Stop",
+      stop_hook_active: false,
+    });
+    assert.deepEqual(stopClean, {});
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(statePath, { force: true });
   }
 });
