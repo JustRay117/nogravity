@@ -942,12 +942,8 @@ test("red-team L4: pre-tool shared wall-clock budget stays under 5s hooks.json c
   const artDir = makeTempDir("nogravity-slow-art-");
   try {
     fs.mkdirSync(path.join(repoDir, ".agents", "skills"), { recursive: true });
-    // On Windows, .cmd wrappers spawn a grandchild node.exe that inherits runHook's stdout pipe even
-    // after TerminateProcess(cmd.exe) fires at the 1200ms timeout; 2300ms still exceeds the 4600ms
-    // ceiling if two unbudgeted tools run sequentially (4600ms+), while budgeted runs finish <4000ms.
-    const hangMs = process.platform === "win32" ? 2300 : 5000;
     for (const bin of ["gitleaks", "dcg", "git"]) {
-      writeExecutableMock(slowBinDir, bin, `setTimeout(() => {}, ${hangMs});`, { silent: true });
+      writeExecutableMock(slowBinDir, bin, "setTimeout(() => {}, 5000);", { silent: true });
     }
 
     const t0 = performance.now();

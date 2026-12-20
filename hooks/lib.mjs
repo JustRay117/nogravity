@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -2075,26 +2075,115 @@ function externalGuardsEnabled(specificVar) {
   return true;
 }
 
-function execExternalGuard(binPath, args, opts) {
-  // Node.js 18.20.2+/20.12.2+/22+ rejects direct execFileSync of .cmd/.bat on Windows (CVE-2024-27980).
-  // Args are always static constant tokens (user payload is passed exclusively over stdin), and we
-  // reject cmd metacharacters in binPath before invoking cmd.exe /d /s /c.
-  if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binPath)) {
-    if (/[&|<>^%!\r\n"]/.test(binPath)) {
-      throw new Error("Refusing .cmd/.bat path with cmd metacharacters");
+function killProcessTree(child) {
+  if (!child || !child.pid) return;
+  if (process.platform === "win32") {
+    const taskkill = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
+    try {
+      execFileSync(fs.existsSync(taskkill) ? taskkill : "taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+        timeout: 500,
+      });
+      return;
+    } catch {
+      // Fall through to direct kill.
     }
-    const comspec = process.env.ComSpec || "cmd.exe";
-    const cmdLine = `""${binPath}" ${args.join(" ")}"`;
-    return execFileSync(comspec, ["/d", "/s", "/c", cmdLine], {
-      ...opts,
-      windowsVerbatimArguments: true,
-      windowsHide: true,
-    });
+  } else {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+      return;
+    } catch {
+      // Fall through to direct kill.
+    }
   }
-  return execFileSync(binPath, args, opts);
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    // Already exited.
+  }
 }
 
-export function checkExternalDcg(command, cwd, timeoutMs = 1500) {
+function spawnExternalGuard(binPath, args, { input = "", timeoutMs = 1500, captureOutput = true } = {}) {
+  return new Promise((resolve) => {
+    let cmd = binPath;
+    let spawnArgs = args;
+    const spawnOpts = {
+      stdio: captureOutput ? ["pipe", "pipe", "pipe"] : ["pipe", "ignore", "ignore"],
+      windowsHide: true,
+      detached: process.platform !== "win32",
+    };
+
+    // Node.js 18.20.2+/20.12.2+/22+ rejects direct spawn of .cmd/.bat on Windows (CVE-2024-27980).
+    // Args are always static constant tokens (user payload is passed exclusively over stdin), and we
+    // reject cmd metacharacters in binPath before invoking cmd.exe /d /s /c.
+    if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binPath)) {
+      if (/[&|<>^%!\r\n"]/.test(binPath)) {
+        resolve({ status: null, stdout: "", stderr: "", timedOut: false, error: true });
+        return;
+      }
+      cmd = process.env.ComSpec || "cmd.exe";
+      spawnArgs = ["/d", "/s", "/c", `""${binPath}" ${args.join(" ")}"`];
+      spawnOpts.windowsVerbatimArguments = true;
+    }
+
+    let child;
+    try {
+      child = spawn(cmd, spawnArgs, spawnOpts);
+    } catch {
+      resolve({ status: null, stdout: "", stderr: "", timedOut: false, error: true });
+      return;
+    }
+
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let settled = false;
+    let timedOut = false;
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(child);
+      if (captureOutput) {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }
+      child.stdin?.destroy();
+      child.unref();
+      finish({ status: null, stdout: "", stderr: "", timedOut: true, error: true });
+    }, timeoutMs);
+
+    if (captureOutput) {
+      child.stdout?.on("data", (chunk) => stdoutChunks.push(chunk));
+      child.stderr?.on("data", (chunk) => stderrChunks.push(chunk));
+    }
+    child.stdin?.on("error", () => {});
+    if (input) {
+      child.stdin?.end(input, "utf8");
+    } else {
+      child.stdin?.end();
+    }
+
+    child.on("error", () => finish({ status: null, stdout: "", stderr: "", timedOut, error: true }));
+    child.on("close", (code) => {
+      finish({
+        status: code,
+        stdout: captureOutput ? Buffer.concat(stdoutChunks).toString("utf8") : "",
+        stderr: captureOutput ? Buffer.concat(stderrChunks).toString("utf8") : "",
+        timedOut,
+        error: false,
+      });
+    });
+  });
+}
+
+export async function checkExternalDcg(command, cwd, timeoutMs = 1500) {
   if (timeoutMs <= 0 || !externalGuardsEnabled("NOGRAVITY_DCG")) return null;
   const dcgBin = resolveSafePathBinary("dcg", cwd);
   if (!dcgBin) return null;
@@ -2104,13 +2193,15 @@ export function checkExternalDcg(command, cwd, timeoutMs = 1500) {
     tool_input: { command: String(command || "") },
   });
 
-  try {
-    const stdout = execExternalGuard(dcgBin, ["hook"], {
-      input: hookInput,
-      encoding: "utf8",
-      timeout: timeoutMs,
-      stdio: ["pipe", "pipe", "pipe"],
-    }).trim();
+  const res = await spawnExternalGuard(dcgBin, ["hook"], {
+    input: hookInput,
+    timeoutMs,
+    captureOutput: true,
+  });
+  if (res.error || res.timedOut) return null;
+
+  if (res.status === 0) {
+    const stdout = res.stdout.trim();
     if (!stdout) return null;
     try {
       const parsed = JSON.parse(stdout);
@@ -2131,30 +2222,31 @@ export function checkExternalDcg(command, cwd, timeoutMs = 1500) {
       // Non-JSON allow output -> ignore.
     }
     return null;
-  } catch (err) {
-    // Exit code 2 is the standard PreToolUse block signal for dcg / Claude-compatible hooks.
-    if (err && err.status === 2) {
-      const rawOut = `${err.stdout || ""} ${err.stderr || ""}`.trim();
-      let reason = rawOut;
-      try {
-        const parsed = JSON.parse(String(err.stdout || "").trim());
-        reason =
-          parsed?.hookSpecificOutput?.permissionDecisionReason ||
-          parsed?.reason ||
-          parsed?.message ||
-          rawOut;
-      } catch {
-        // Use plain stderr/stdout reason.
-      }
-      const clean = String(reason || "flagged as destructive by dcg").replace(/\s+/g, " ").trim();
-      return detectSecret(clean) ? "flagged as destructive by dcg" : clean.slice(0, 220);
-    }
-    // Timeout or missing/broken binary -> fail open to Layer 1.
-    return null;
   }
+
+  // Exit code 2 is the standard PreToolUse block signal for dcg / Claude-compatible hooks.
+  if (res.status === 2) {
+    const rawOut = `${res.stdout || ""} ${res.stderr || ""}`.trim();
+    let reason = rawOut;
+    try {
+      const parsed = JSON.parse(String(res.stdout || "").trim());
+      reason =
+        parsed?.hookSpecificOutput?.permissionDecisionReason ||
+        parsed?.reason ||
+        parsed?.message ||
+        rawOut;
+    } catch {
+      // Use plain stderr/stdout reason.
+    }
+    const clean = String(reason || "flagged as destructive by dcg").replace(/\s+/g, " ").trim();
+    return detectSecret(clean) ? "flagged as destructive by dcg" : clean.slice(0, 220);
+  }
+
+  // Missing/broken binary or unexpected exit code -> fail open to Layer 1.
+  return null;
 }
 
-export function checkExternalGitleaks(texts, cwd, timeoutMs = 1500) {
+export async function checkExternalGitleaks(texts, cwd, timeoutMs = 1500) {
   if (timeoutMs <= 0 || !externalGuardsEnabled("NOGRAVITY_GITLEAKS")) return null;
   const gitleaksBin = resolveSafePathBinary("gitleaks", cwd);
   if (!gitleaksBin) return null;
@@ -2162,21 +2254,20 @@ export function checkExternalGitleaks(texts, cwd, timeoutMs = 1500) {
   const combined = (texts || []).filter(Boolean).join("\n");
   if (!combined) return null;
 
-  try {
-    execExternalGuard(gitleaksBin, ["stdin", "--no-banner", "--redact", "--exit-code", "1"], {
+  const res = await spawnExternalGuard(
+    gitleaksBin,
+    ["stdin", "--no-banner", "--redact", "--exit-code", "1"],
+    {
       input: combined,
-      encoding: "utf8",
-      timeout: timeoutMs,
-      stdio: ["pipe", "ignore", "ignore"],
-    });
-    return null;
-  } catch (err) {
-    if (err && err.status === 1) {
-      return "potential credential detected by gitleaks";
-    }
-    // Fail open on invocation error (126/127), timeout, or unavailable runtime.
-    return null;
+      timeoutMs,
+      captureOutput: false,
+    },
+  );
+  if (!res.error && !res.timedOut && res.status === 1) {
+    return "potential credential detected by gitleaks";
   }
+  // Fail open on invocation error (126/127), timeout, or unavailable runtime.
+  return null;
 }
 
 export function getStateFile(payload = {}) {
