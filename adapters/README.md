@@ -8,7 +8,7 @@ The hook scripts auto-detect the host client protocol at runtime:
 - **Claude Code & OpenAI Codex CLI:** reads `hook_event_name`, `tool_name`, `tool_input`, `tool_response`, `session_id`, `stop_hook_active` and emits:
   - `PreToolUse`: `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny" | "ask", "permissionDecisionReason": "..."}}` (or `{}` when no guardrail trips, so normal client permission prompts are never bypassed).
   - `PostToolUse`: `{}` (tracks edited code files, clears them only on passing read-only verification commands, and tracks non-probe shell failure → recovery cycles).
-  - `Stop`: `{"decision": "block", "reason": "..."}` once when code edits remain unverified—or once for repo-scoped auto-learning reflection after verified failure recovery in initialized repos (`.agents/rules/local.md`, `GEMINI.md`, or `.agents/rules/project.md` present)—or `{}` when clean / when `stop_hook_active` is `true`.
+  - `Stop`: `{"decision": "block", "reason": "..."}` once when code edits remain unverified—or once for repo-scoped auto-learning reflection (preferring deterministic check graduation over prose bloat, with a `/graduate-gotchas` hint once ≥8 prose gotchas or ≥12 KB `local.md` accumulate) after verified failure recovery in initialized repos (`.agents/rules/local.md`, `GEMINI.md`, or `.agents/rules/project.md` present)—or `{}` when clean / when `stop_hook_active` is `true`.
 
 `adapters/` is never copied into Antigravity's plugin install, so Antigravity users pay zero extra bytes.
 
@@ -18,9 +18,10 @@ The hook scripts auto-detect the host client protocol at runtime:
 
 1. **Core rules** (Claude Code loads `~/.claude/rules/*.md` unconditionally when no `paths` frontmatter is set and ignores unknown frontmatter keys):
    ```bash
-   mkdir -p ~/.claude/rules ~/.claude/skills/init-agent-setup
+   mkdir -p ~/.claude/rules ~/.claude/skills/init-agent-setup ~/.claude/skills/graduate-gotchas
    cp -n rules/handover.md rules/skills-policy.md rules/verification.md ~/.claude/rules/
    cp -n skills/init-agent-setup/SKILL.md ~/.claude/skills/init-agent-setup/
+   cp -n skills/graduate-gotchas/SKILL.md ~/.claude/skills/graduate-gotchas/
    ```
    *(Alternatively, append `adapters/AGENTS.core.md` to `~/.claude/CLAUDE.md`.)*
 
@@ -31,11 +32,12 @@ The hook scripts auto-detect the host client protocol at runtime:
 
 ## OpenAI Codex CLI
 
-1. **Core rules & skill:**
+1. **Core rules & skills:**
    ```bash
-   mkdir -p ~/.codex ~/.agents/skills/init-agent-setup
+   mkdir -p ~/.codex ~/.agents/skills/init-agent-setup ~/.agents/skills/graduate-gotchas
    cp -n adapters/AGENTS.core.md ~/.codex/AGENTS.md
    cp -n skills/init-agent-setup/SKILL.md ~/.agents/skills/init-agent-setup/
+   cp -n skills/graduate-gotchas/SKILL.md ~/.agents/skills/graduate-gotchas/
    ```
    *(If `~/.codex/AGENTS.md` already exists, append `adapters/AGENTS.core.md` instead of overwriting.)*
 
@@ -49,9 +51,10 @@ The hook scripts auto-detect the host client protocol at runtime:
 OpenCode natively reads `~/.config/opencode/AGENTS.md` and `~/.agents/skills/`:
 
 ```bash
-mkdir -p ~/.config/opencode ~/.agents/skills/init-agent-setup
+mkdir -p ~/.config/opencode ~/.agents/skills/init-agent-setup ~/.agents/skills/graduate-gotchas
 cp -n adapters/AGENTS.core.md ~/.config/opencode/AGENTS.md
 cp -n skills/init-agent-setup/SKILL.md ~/.agents/skills/init-agent-setup/
+cp -n skills/graduate-gotchas/SKILL.md ~/.agents/skills/graduate-gotchas/
 ```
 
 *(If `~/.config/opencode/AGENTS.md` already exists, append `adapters/AGENTS.core.md` instead of overwriting.)*
@@ -62,7 +65,7 @@ cp -n skills/init-agent-setup/SKILL.md ~/.agents/skills/init-agent-setup/
 
 Cursor supports root `AGENTS.md` and `.agents/skills/` directly. For global or per-repo rule reuse:
 
-- Copy `adapters/AGENTS.core.md` into your project `AGENTS.md` (or User Rules), and copy `skills/init-agent-setup/SKILL.md` into `.agents/skills/init-agent-setup/` when bootstrapping repos.
+- Copy `adapters/AGENTS.core.md` into your project `AGENTS.md` (or User Rules), and copy `skills/init-agent-setup/SKILL.md` and `skills/graduate-gotchas/SKILL.md` into `.agents/skills/` when bootstrapping or auditing repos.
 
 ---
 

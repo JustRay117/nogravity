@@ -484,6 +484,19 @@ export function isLearningTargetFile(filePath, cwd) {
   return false;
 }
 
+export const GOTCHA_GRADUATION_THRESHOLD = 8;
+export const LOCAL_MD_GRADUATION_BYTES = 12000;
+
+export function detectCheckScript(cwd) {
+  if (!cwd) return null;
+  const hasPs1 = fs.existsSync(path.join(cwd, "check.ps1"));
+  const hasSh = fs.existsSync(path.join(cwd, "check.sh"));
+  if (process.platform === "win32" && hasPs1) return "./check.ps1";
+  if (hasSh) return "./check.sh";
+  if (hasPs1) return "./check.ps1";
+  return null;
+}
+
 export function detectLearningTargets(cwd) {
   if (!cwd) {
     return { hasLocalMd: false, hasGeminiMd: false, hasProjectMd: false };
@@ -492,6 +505,67 @@ export function detectLearningTargets(cwd) {
   const hasGeminiMd = fs.existsSync(path.join(cwd, "GEMINI.md"));
   const hasProjectMd = fs.existsSync(path.join(cwd, ".agents", "rules", "project.md"));
   return { hasLocalMd, hasGeminiMd, hasProjectMd };
+}
+
+export function countGotchaEntriesInText(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  let inSection = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+  let count = 0;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (fenceChar) {
+      const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`);
+      if (closeRe.test(trimmed)) {
+        fenceChar = "";
+        fenceLen = 0;
+      }
+      continue;
+    }
+    const openFence = trimmed.match(/^(`{3,}|~{3,})/);
+    if (openFence) {
+      fenceChar = openFence[1][0];
+      fenceLen = openFence[1].length;
+      continue;
+    }
+    const heading = line.match(/^#{1,6}\s+(.+)/);
+    if (heading) {
+      inSection = /(?:solved gotchas|lessons already paid for)/i.test(heading[1]);
+      continue;
+    }
+    if (/^[-*]\s+\S/.test(line)) {
+      if (/^[-*]\s+(?:\(?none(?:\s+yet)?\)?|tbd|todo|n\/a)\b/i.test(line)) continue;
+      if (inSection || /^[-*]\s+\[\d{4}-\d{2}-\d{2}\]/.test(line)) {
+        count++;
+      }
+    }
+  }
+  return count;
+}
+
+export function analyzeGotchaBacklog(cwd) {
+  if (!cwd) return { totalCount: 0, localBytes: 0, shouldSuggestAudit: false };
+  const candidates = [
+    { filePath: path.join(cwd, ".agents", "rules", "local.md"), isLocal: true },
+    { filePath: path.join(cwd, "GEMINI.md"), isLocal: false },
+    { filePath: path.join(cwd, ".agents", "rules", "project.md"), isLocal: false },
+  ];
+  let totalCount = 0;
+  let localBytes = 0;
+  for (const { filePath, isLocal } of candidates) {
+    try {
+      if (!fs.existsSync(filePath)) continue;
+      const raw = fs.readFileSync(filePath);
+      if (isLocal) localBytes = raw.length;
+      totalCount += countGotchaEntriesInText(raw.toString("utf8"));
+    } catch {
+      // Fail open on unreadable files.
+    }
+  }
+  const shouldSuggestAudit =
+    totalCount >= GOTCHA_GRADUATION_THRESHOLD || localBytes >= LOCAL_MD_GRADUATION_BYTES;
+  return { totalCount, localBytes, shouldSuggestAudit };
 }
 
 export function splitShellSegments(command) {

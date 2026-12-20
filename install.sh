@@ -79,6 +79,7 @@ PLUGIN_FILES=(
   "rules/skills-policy.md"
   "rules/verification.md"
   "skills/init-agent-setup/SKILL.md"
+  "skills/graduate-gotchas/SKILL.md"
   "hooks/lib.mjs"
   "hooks/pre-tool.mjs"
   "hooks/post-tool.mjs"
@@ -134,7 +135,7 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
       removed=$((removed + 1))
     done
     if [ "$DRY_RUN" -eq 0 ]; then
-      for sub in "skills/init-agent-setup" "skills" "rules" "hooks" "assets" ""; do
+      for sub in "skills/init-agent-setup" "skills/graduate-gotchas" "skills" "rules" "hooks" "assets" ""; do
         dir="${PLUGIN_DST}${sub:+/$sub}"
         rmdir "$dir" 2>/dev/null || true
       done
@@ -159,6 +160,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
     "rules/graphify.md"
     "rules/git-commands.md"
     "skills/init-agent-setup/SKILL.md"
+    "skills/graduate-gotchas/SKILL.md"
   )
   removed=0
   skipped=0
@@ -197,6 +199,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
 
   if [ "$DRY_RUN" -eq 0 ]; then
     rmdir "${TARGET_DIR}/skills/init-agent-setup" 2>/dev/null || true
+    rmdir "${TARGET_DIR}/skills/graduate-gotchas" 2>/dev/null || true
     if [ "$skipped" -eq 0 ] && [ -f "${TARGET_DIR}/.nogravity-version" ]; then
       rm -f "${TARGET_DIR}/.nogravity-version"
       echo "REMOVE   ${TARGET_DIR}/.nogravity-version"
@@ -220,6 +223,7 @@ if [ "$PLUGIN_MODE" -eq 0 ]; then
     "rules/skills-policy.md"
     "rules/verification.md"
     "skills/init-agent-setup/SKILL.md"
+    "skills/graduate-gotchas/SKILL.md"
   )
 fi
 
@@ -382,7 +386,7 @@ if [ "$skipped" -gt 0 ]; then
 fi
 if [ "$PLUGIN_MODE" -eq 1 ]; then
   dup=0
-  for loose in "rules/handover.md" "rules/skills-policy.md" "rules/verification.md" "skills/init-agent-setup/SKILL.md"; do
+  for loose in "rules/handover.md" "rules/skills-policy.md" "rules/verification.md" "skills/init-agent-setup/SKILL.md" "skills/graduate-gotchas/SKILL.md"; do
     if [ -e "${TARGET_DIR}/${loose}" ] || [ -L "${TARGET_DIR}/${loose}" ]; then
       dup=1
       break

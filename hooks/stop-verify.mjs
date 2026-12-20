@@ -1,6 +1,7 @@
-import fs from "node:fs";
-import path from "node:path";
 import {
+  GOTCHA_GRADUATION_THRESHOLD,
+  analyzeGotchaBacklog,
+  detectCheckScript,
   detectClientProtocol,
   detectLearningTargets,
   getStateFile,
@@ -42,18 +43,7 @@ const cwd = payload.cwd || (Array.isArray(payload.workspacePaths) ? payload.work
 
 // Priority 1: verification guard whenever code/config edits remain unverified.
 if (state.dirtyFiles && state.dirtyFiles.length > 0) {
-  let preferredCheck = "the relevant read-only verification command";
-  if (cwd) {
-    const hasPs1 = fs.existsSync(path.join(cwd, "check.ps1"));
-    const hasSh = fs.existsSync(path.join(cwd, "check.sh"));
-    if (process.platform === "win32" && hasPs1) {
-      preferredCheck = "./check.ps1";
-    } else if (hasSh) {
-      preferredCheck = "./check.sh";
-    } else if (hasPs1) {
-      preferredCheck = "./check.ps1";
-    }
-  }
+  const preferredCheck = detectCheckScript(cwd) || "the relevant read-only verification command";
 
   const sample = state.dirtyFiles.slice(0, 4).join(", ");
   const extra = state.dirtyFiles.length > 4 ? ` (+${state.dirtyFiles.length - 4} more)` : "";
@@ -78,6 +68,17 @@ if (state.recoveredAfterFailure && !state.learnedThisCycle && !state.reflectionN
       : hasLocalMd
         ? "`.agents/rules/local.md`"
         : `${projectFile} (**Lessons already paid for**)`;
+  const checkScript = detectCheckScript(cwd);
+  const gradTarget = checkScript ? `a unit test, lint rule, or \`${checkScript}\`` : "a unit test or lint rule";
+  const backlog = analyzeGotchaBacklog(cwd);
+  let auditHint = "";
+  if (backlog.shouldSuggestAudit) {
+    const triggerDetail =
+      backlog.totalCount >= GOTCHA_GRADUATION_THRESHOLD
+        ? `${backlog.totalCount} prose gotcha(s) accumulated`
+        : `\`.agents/rules/local.md\` is ~${Math.round(backlog.localBytes / 1024)} KB`;
+    auditHint = ` (${triggerDetail} — consider running \`/graduate-gotchas\` to convert checkable entries into deterministic checks and trim prose.)`;
+  }
 
   // Reset cycle before nudging so skipping a trivial failure never re-triggers later.
   state.reflectionNudged = true;
@@ -90,9 +91,9 @@ if (state.recoveredAfterFailure && !state.learnedThisCycle && !state.reflectionN
 
   const reason =
     `nogravity auto-learning reflection: this session recovered after ${failureCount} failed command(s)${cmdNote}. ` +
-    `If a non-obvious root cause, repo quirk, or dead end was uncovered, log a concise 1-line Solved Gotcha ` +
-    `(\`[YYYY-MM-DD] symptom -> root cause -> fix / dead end\`, no secrets) in ${targetNote}` +
-    ` (or update an existing \`.agents/skills/\` runbook if it changed a repeatable workflow). ` +
+    `If a non-obvious root cause, repo quirk, or dead end was uncovered: for repeatable, mechanically checkable codebase traps, prefer graduating them into ${gradTarget} (and pruning redundant prose); ` +
+    `otherwise log a concise 1-line Solved Gotcha (\`[YYYY-MM-DD] symptom -> root cause -> fix / dead end\`, no secrets) in ${targetNote}` +
+    ` (or update an existing \`.agents/skills/\` runbook if it changed a repeatable workflow).${auditHint} ` +
     `If the failure was just a trivial typo or transient glitch, skip writing and finish your reply.`;
   continueStop(reason);
 }

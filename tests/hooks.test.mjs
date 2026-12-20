@@ -975,3 +975,120 @@ test("auto-learning: dual-protocol Claude Code and Codex Stop returns block on r
     fs.rmSync(statePath, { force: true });
   }
 });
+
+test("auto-learning graduation: names check script when present and hints /graduate-gotchas on backlog or large local.md", () => {
+  const repoDir = makeTempDir("nogravity-grad-");
+  const artifactDir = makeTempDir("nogravity-grad-art-");
+
+  function triggerRecovery(convId, cmd = "npm test") {
+    for (let i = 0; i < 2; i++) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convId,
+        cwd: repoDir,
+        artifactDirectoryPath: artifactDir,
+        error: "exit status 1",
+        toolCall: { name: "run_command", args: { CommandLine: cmd } },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convId,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: cmd } },
+    });
+    return runHook("hooks/stop-verify.mjs", {
+      conversationId: convId,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+  }
+
+  try {
+    fs.mkdirSync(path.join(repoDir, ".agents", "rules"), { recursive: true });
+
+    // 1. No check script + below threshold (fenced bullets & placeholders ignored) -> no check.sh, no audit hint
+    fs.writeFileSync(
+      path.join(repoDir, ".agents", "rules", "local.md"),
+      [
+        "---",
+        "trigger: model_decision",
+        "description: local",
+        "---",
+        "# Local Notes",
+        "## Solved Gotchas & Local Quirks",
+        "- None yet",
+        "- [2026-01-01] first quirk -> cause -> fix",
+        "```markdown",
+        "- [2026-01-02] fenced example 1 -> must not count",
+        "- [2026-01-03] fenced example 2 -> must not count",
+        "- [2026-01-04] fenced example 3 -> must not count",
+        "- [2026-01-05] fenced example 4 -> must not count",
+        "- [2026-01-06] fenced example 5 -> must not count",
+        "- [2026-01-07] fenced example 6 -> must not count",
+        "- [2026-01-08] fenced example 7 -> must not count",
+        "```",
+        "",
+      ].join("\n")
+    );
+    const stopLow = triggerRecovery("conv-grad-1");
+    assert.equal(stopLow.decision, "continue");
+    assert.match(stopLow.reason, /prefer graduating them into a unit test or lint rule/);
+    assert.doesNotMatch(stopLow.reason, /\/graduate-gotchas/);
+
+    // 2. check.ps1 only + 8 combined gotchas across local.md & GEMINI.md -> names ./check.ps1 + /graduate-gotchas
+    fs.writeFileSync(path.join(repoDir, "check.ps1"), "exit 0\n");
+    fs.writeFileSync(
+      path.join(repoDir, ".agents", "rules", "local.md"),
+      [
+        "---",
+        "trigger: model_decision",
+        "description: local",
+        "---",
+        "## Solved Gotchas & Local Quirks",
+        "- [2026-01-01] g1 -> r1 -> f1",
+        "- [2026-01-02] g2 -> r2 -> f2",
+        "- [2026-01-03] g3 -> r3 -> f3",
+        "- [2026-01-04] g4 -> r4 -> f4",
+        "",
+      ].join("\n")
+    );
+    fs.writeFileSync(
+      path.join(repoDir, "GEMINI.md"),
+      [
+        "# Project",
+        "## Lessons Already Paid For",
+        "- Lesson 5",
+        "- Lesson 6",
+        "- Lesson 7",
+        "- Lesson 8",
+        "## Other Section",
+        "- Not a gotcha bullet",
+        "",
+      ].join("\n")
+    );
+    const stopBacklog = triggerRecovery("conv-grad-2");
+    assert.equal(stopBacklog.decision, "continue");
+    assert.match(stopBacklog.reason, /`\.\/check\.ps1`/);
+    assert.match(stopBacklog.reason, /8 prose gotcha\(s\) accumulated/);
+    assert.match(stopBacklog.reason, /\/graduate-gotchas/);
+
+    // 3. Large local.md (>= 12 KB) even with < 8 gotchas -> names ./check.sh and local.md KB hint
+    fs.unlinkSync(path.join(repoDir, "GEMINI.md"));
+    fs.writeFileSync(path.join(repoDir, "check.sh"), "#!/usr/bin/env bash\nexit 0\n");
+    const bigNote = "x".repeat(12500);
+    fs.writeFileSync(
+      path.join(repoDir, ".agents", "rules", "local.md"),
+      `---\ntrigger: model_decision\ndescription: local\n---\n## Environment\n${bigNote}\n`
+    );
+    const stopLarge = triggerRecovery("conv-grad-3");
+    assert.equal(stopLarge.decision, "continue");
+    assert.match(stopLarge.reason, /`\.\/check\.sh`/);
+    assert.match(stopLarge.reason, /`\.agents\/rules\/local\.md` is ~12 KB/);
+    assert.match(stopLarge.reason, /\/graduate-gotchas/);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(artifactDir, { recursive: true, force: true });
+  }
+});

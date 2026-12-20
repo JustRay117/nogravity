@@ -10,14 +10,14 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 
 | Layer | Location | Scope | Purpose |
 | --- | --- | --- | --- |
-| **Global rules & skills** | `~/.gemini/config/plugins/nogravity/` *(plugin)* or<br>`~/.gemini/config/rules/` & `skills/` *(Windows: `%USERPROFILE%\.gemini\config\`)* | Every project on this machine | Universal agent rules (`trigger: always_on`), `/init-agent-setup`, and optional deterministic hooks (`hooks.json`). |
+| **Global rules & skills** | `~/.gemini/config/plugins/nogravity/` *(plugin)* or<br>`~/.gemini/config/rules/` & `skills/` *(Windows: `%USERPROFILE%\.gemini\config\`)* | Every project on this machine | Universal agent rules (`trigger: always_on`), `/init-agent-setup`, `/graduate-gotchas`, and optional deterministic hooks (`hooks.json`). |
 | **Project files** | `<repo>/GEMINI.md`<br>`<repo>/HANDOVER.md`<br>`<repo>/.agents/`<br>`<repo>/check.sh` *(or `check.ps1`)* | Single repository | Project-specific memory, rules, runbooks, verification checks, and private local metadata. Workspace rules override global rules on conflict. |
 
-### Global Rules Active in Every Project (`~7.7 KB` core / `~10.0 KB` with both optional rules)
+### Global Rules Active in Every Project (`~8.0 KB` core / `~10.3 KB` with both optional rules)
 
 | File | Size | Trigger | What it enforces |
 | --- | ---: | --- | --- |
-| `~/.gemini/config/rules/handover.md` | ~3.2 KB | `always_on` | Read `HANDOVER.md` when starting or resuming project work (skip pure Q&A; check staleness via `git log -n 1 --format=%h -- HANDOVER.md` when tracked & clean, Header fallback when untracked/ignored/modified, skipping git checks outside a git work tree); update only when it already exists (or user asks), after checks pass or wrap-up (<150 lines, pruned, excluded via git `info/exclude` by default or tracked/gitignored per repo setup, automatic 1-line **Solved Gotcha** logging on non-obvious recoveries or repeatable repo-specific corrections into existing `local.md` / `GEMINI.md` / `.agents/rules/project.md`, no secrets). |
+| `~/.gemini/config/rules/handover.md` | ~3.5 KB | `always_on` | Read `HANDOVER.md` when starting or resuming project work (skip pure Q&A; check staleness via `git log -n 1 --format=%h -- HANDOVER.md` when tracked & clean, Header fallback when untracked/ignored/modified, skipping git checks outside a git work tree); update only when it already exists (or user asks), after checks pass or wrap-up (<150 lines, pruned, excluded via git `info/exclude` by default or tracked/gitignored per repo setup, automatic 1-line **Solved Gotcha** logging on non-obvious recoveries or repeatable repo-specific corrections into existing `local.md` / `GEMINI.md` / `.agents/rules/project.md` — preferring graduation into tests, lint rules, or read-only `check.sh`/`check.ps1` checks and pruning prose for repeatable mechanically checkable codebase traps, no secrets). |
 | `~/.gemini/config/rules/skills-policy.md` | ~1.9 KB | `always_on` | Auto-create/update `.agents/skills/<name>/SKILL.md` only in initialized repos (`.agents/skills/` alongside `GEMINI.md`, `HANDOVER.md`, or `.agents/rules/local.md`, excluding inspected/patched third-party repos) or when user asks, and only when workflow is multi-step (3+), project-specific, and repeatable; never `git add`/commit before user review; no secrets or real server names/IPs. |
 | `~/.gemini/config/rules/verification.md` | ~2.6 KB | `always_on` | Require observed evidence before making claims or edits (inspect files/symbols/configs, prove bug root causes, ask when ambiguous) and fresh verification output after the final edit before claiming code, scripts, or configs are fixed/complete (prefer `./check.sh` or `./check.ps1` on Windows, no stale passes — post-check `HANDOVER.md` edits don't invalidate code verification, concise summary, all-`SKIP` exit `0` counts as unverified, non-destructive, skip non-code and pure prose/markdown turns). |
 | `~/.gemini/config/rules/graphify.md` *(optional)* | ~1.0 KB | `always_on` | When `graphify-out/graph.json` exists (noting `graphify-out/` is typically gitignored), query it first (`def`, `callers`, `callees`, `chain`, `outline`, `query`); falls back to `grep` / `read_file` if `graphify` is missing, errors, misses uncommitted symbols, or returns stale results/line numbers. Optional if `/init-agent-setup` scaffolds `.agents/rules/graphify.md` per-repo. |
@@ -28,6 +28,7 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 | Skill | Path | Purpose |
 | --- | --- | --- |
 | `/init-agent-setup` | `~/.gemini/config/skills/init-agent-setup/SKILL.md` | Scaffolds the standard project setup below. |
+| `/graduate-gotchas` | `~/.gemini/config/skills/graduate-gotchas/SKILL.md` | Audits accumulated Solved Gotchas / Lessons already paid for and graduates checkable ones into tests, lint rules, or `check.sh` / `check.ps1` before pruning prose. |
 | `graphify` | `~/.gemini/config/skills/graphify/SKILL.md` | Builds and queries a local offline code/knowledge graph in `graphify-out/`. |
 
 ---
@@ -43,7 +44,7 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 2. **Scaffold missing core files** (only creates files that do not already exist)
    - **`GEMINI.md`** (excluded via git `info/exclude` by default, or committed only if explicitly requested): If the repo root is itself an Antigravity plugin (`plugin.json` exists), writes project context to `.agents/rules/project.md` (`trigger: always_on`) instead of root `GEMINI.md` so `agy plugin validate . --strict` stays clean. If `AGENTS.md` already exists, creates a thin Antigravity-only addendum noting project conventions live in `AGENTS.md` (already auto-loaded — no `@`-include or redundant re-read instruction), plus Antigravity-specific pointers (`.agents/rules/`, `./check.sh` or `./check.ps1` if scaffolded). Otherwise writes a concise summary, **Hard rules**, **Layout** table, **Lessons already paid for**, **Checking changes** (`./check.sh` or `./check.ps1`), and pointers to `.agents/rules/`.
    - **`HANDOVER.md`** (<150 lines): Excluded via git `info/exclude` by default (or committed only if explicitly requested). Pre-filled with the 7 required sections and the last verified commit before handover (or `"no commits yet"` on an unborn `HEAD`).
-   - **`.agents/rules/local.md`** (excluded from git, `trigger: model_decision`): Uses a trigger-rich `description` (local paths, hostnames, ports, private topology, machine-specific quirks, solved gotchas) and sections **Environment**, **Private Inventory / Notes**, **Solved Gotchas & Local Quirks** (auto-logged on non-obvious bug recoveries or repeatable repo-specific corrections as 1-line `- [YYYY-MM-DD] <symptom> -> <root cause> -> <fix / dead end>` entries; project-wide findings promote to `GEMINI.md` **Lessons already paid for**; ephemeral session state stays in `HANDOVER.md`). Embeds a 1-line note reminding future sessions to keep it free of raw credentials and, whenever updating the file, check its byte size (`wc -c` on Unix or `(Get-Item .agents/rules/local.md).Length` in PowerShell) and archive entries past ~15 KB to **`.agents/local-history.md`** (ignored, outside `.agents/rules/` so it needs no YAML frontmatter and avoids the 24 KB rule cap and rule-index clutter).
+   - **`.agents/rules/local.md`** (excluded from git, `trigger: model_decision`): Uses a trigger-rich `description` (local paths, hostnames, ports, private topology, machine-specific quirks, solved gotchas) and sections **Environment**, **Private Inventory / Notes**, **Solved Gotchas & Local Quirks** (auto-logged on non-obvious bug recoveries or repeatable repo-specific corrections as 1-line `- [YYYY-MM-DD] <symptom> -> <root cause> -> <fix / dead end>` entries; project-wide findings promote to `GEMINI.md` **Lessons already paid for**; repeatable mechanically checkable codebase traps graduate into tests, lint rules, or `check.sh`/`check.ps1` via `/graduate-gotchas` and prune prose; ephemeral session state stays in `HANDOVER.md`). Embeds a 1-line note reminding future sessions to keep it free of raw credentials and, whenever updating the file, check its byte size (`wc -c` on Unix or `(Get-Item .agents/rules/local.md).Length` in PowerShell) and archive entries past ~15 KB to **`.agents/local-history.md`** (ignored, outside `.agents/rules/` so it needs no YAML frontmatter and avoids the 24 KB rule cap and rule-index clutter).
    - **`.agents/skills/`**: Left empty in default local-only `info/exclude` mode (`.gitkeep` is unnecessary); creates `.agents/skills/.gitkeep` only when you explicitly ask to commit the setup so fresh clones keep `.agents/skills/`.
    - **`check.sh` / `check.ps1`** (excluded via git `info/exclude` by default, or committed only if explicitly requested): Strictly **read-only and non-destructive** (no `--fix`, no deploys, no external/prod side effects). Uses `check.sh` (`chmod +x`, LF, `set -uo pipefail`, `--strict`) on Unix/WSL and `check.ps1` (pure 7-bit ASCII PowerShell, `-Strict`) on native Windows. Delegates to existing canonical scripts (`Makefile`, `justfile`, `package.json`) when present **after inspecting their definitions to confirm they are read-only**; otherwise tailors to installed tools. On empty or docs/config-only repos, reports `SKIP` and exits `0` (failing only under strict mode).
 
@@ -113,7 +114,7 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 ### On another machine (or sharing with a friend)
 Give this markdown file to Antigravity and paste:
 
-> Read `ANTIGRAVITY-INIT-SETUP.md` and create the 4 core files (3 rules + `SKILL.md`) from Section 6 at their exact paths under `~/.gemini/config/`. Do not overwrite existing files without asking. Ask me first whether to also include the 2 optional rules (`graphify.md`, only needed globally if you run Graphify without `/init-agent-setup`, and `git-commands.md`, only needed when the terminal sandbox mounts `.git/` read-only or blocks network access).
+> Read `ANTIGRAVITY-INIT-SETUP.md` and create the 5 core files (3 rules + 2 skills) from Section 6 at their exact paths under `~/.gemini/config/`. Do not overwrite existing files without asking. Ask me first whether to also include the 2 optional rules (`graphify.md`, only needed globally if you run Graphify without `/init-agent-setup`, and `git-commands.md`, only needed when the terminal sandbox mounts `.git/` read-only or blocks network access).
 
 Notes:
 - **Graphify is optional:** `/init-agent-setup` scaffolds `.agents/rules/graphify.md` per-repo when Graphify is enabled (paying zero global tokens on other repos). Install `graphify.md` globally only if you run Graphify outside `/init-agent-setup` (it is a safe no-op unless `graphify-out/graph.json` exists). Install the local `graphify` CLI and its skill separately (the Graphify Marketplace plugin is only needed for Graphify's cloud/team MCP service).
@@ -145,7 +146,7 @@ Maintain a single concise handover file at `HANDOVER.md` (repo root — excluded
 - **Only** update `HANDOVER.md` when it already exists (or the user explicitly asks to create it) — never auto-create `HANDOVER.md` in an uninitialized or third-party repo.
 - Update only after checks pass or when wrapping up (never mid-debugging), when the user asks for a handover, or after significant changes: architecture/design decisions, new/modified features, schema/API changes, config/infra/server/cloud changes, root-cause bug fixes, or unresolved blockers.
 - Prune resolved blockers and outdated completed items when updating so the file stays genuinely under ~150 lines over time.
-- **Auto-learn in initialized repos:** Without waiting to be asked, log a 1-line **Solved Gotcha** (`[YYYY-MM-DD] symptom -> root cause -> fix / dead end`, no secrets) whenever you recover from a non-obvious bug/repo trap or receive a repeatable repo-specific user correction — in `.agents/rules/local.md` (machine/private; rotate past ~15 KB) or `GEMINI.md` / `.agents/rules/project.md` **Lessons already paid for** (project-wide), **only** if that file already exists (skip trivial typos and one-offs).
+- **Auto-learn in initialized repos:** Without waiting to be asked, log a 1-line **Solved Gotcha** (`[YYYY-MM-DD] symptom -> root cause -> fix / dead end`, no secrets) whenever you recover from a non-obvious bug/repo trap or receive a repeatable repo-specific user correction — in `.agents/rules/local.md` (machine/private; rotate past ~15 KB) or `GEMINI.md` / `.agents/rules/project.md` **Lessons already paid for** (project-wide), **only** if that file already exists (skip trivial typos and one-offs). When a codebase gotcha repeats or is mechanically checkable (regression bug, banned pattern, config/sync invariant), prefer graduating it into a unit test, lint rule, or read-only `./check.sh` / `./check.ps1` check (ask first before modifying shared repo lint/test configs) and prune the redundant prose line.
 - **Do NOT** update it for minor Q&A, quick lookups, or trivial edits.
 
 ## Required sections
@@ -296,7 +297,7 @@ Only create files that do not already exist:
 3. **`.agents/rules/local.md`** (excluded from git, `trigger: model_decision`):
    - YAML frontmatter: `trigger: model_decision` and a trigger-rich `description` such as: `"Load when referencing local paths, hostnames, ports, private infrastructure topology, machine-specific quirks, or non-obvious solved gotchas in this repo."`
    - Embed a 1-line rotation & secret note at the top of the file so future sessions enforce it: *"Non-secret private metadata only (no passwords/keys/tokens). Whenever updating this file, if its size exceeds ~15 KB (check with `wc -c` on Unix or `(Get-Item .agents/rules/local.md).Length` in PowerShell), archive older entries to `.agents/local-history.md` (ignored, outside `.agents/rules/` so it needs no YAML frontmatter and avoids the 24 KB rule cap and rule-index clutter)."*
-   - Sections: **Environment**, **Private Inventory / Notes**, **Solved Gotchas & Local Quirks** (auto-logged on non-obvious bug recoveries or repeatable repo-specific corrections as 1-line entries: `- [YYYY-MM-DD] <symptom> -> <root cause> -> <fix / dead end>`; promote project-wide non-secret findings to `GEMINI.md` **Lessons already paid for**; keep ephemeral session state in `HANDOVER.md`, never duplicate it here).
+   - Sections: **Environment**, **Private Inventory / Notes**, **Solved Gotchas & Local Quirks** (auto-logged on non-obvious bug recoveries or repeatable repo-specific corrections as 1-line entries: `- [YYYY-MM-DD] <symptom> -> <root cause> -> <fix / dead end>`; promote project-wide non-secret findings to `GEMINI.md` **Lessons already paid for**, graduate repeatable mechanically checkable codebase traps into tests, lint rules, or `check.sh`/`check.ps1` via `/graduate-gotchas` and prune the prose, and keep ephemeral session state in `HANDOVER.md`).
 4. **`.agents/skills/`** directory:
    - By default (local-only `info/exclude` mode), leave it empty (`.gitkeep` is unnecessary). Only when the user **explicitly asks** to commit the setup to git, create `.agents/skills/.gitkeep` so fresh clones keep `.agents/skills/` (otherwise Git drops the empty directory and silently disables `skills-policy.md`).
 5. **`check.sh` / `check.ps1`** (excluded locally via git `info/exclude` by default; skip if declined by the user):
@@ -359,4 +360,63 @@ If the project has heavy domain docs/specs that shouldn't always be in context:
    ```
    *(In opt-in committed mode, check `.agents/rules/local.md`, `.agents/local-history.md`, `graphify-out/graph.json`, and `HANDOVER.md` if ignored.)* Works identically for `info/exclude` and `.gitignore`. In local-only mode, also confirm via `git status --short` that none of the newly scaffolded files appear as untracked. If an intended ignored path prints `::`, check `git ls-files <path>` — if it is already tracked, untrack it with `git rm --cached <path>` (ask first on shared repos).
 5. Report every created/updated file and note whether Graphify hooks were installed or skipped.
+````
+
+### 6.7 `~/.gemini/config/skills/graduate-gotchas/SKILL.md`
+
+````markdown
+---
+name: graduate-gotchas
+description: Audits accumulated Solved Gotchas and Lessons already paid for in .agents/rules/local.md, GEMINI.md, or .agents/rules/project.md and graduates repeatable, mechanically checkable codebase invariants into deterministic unit tests, lint rules, or read-only check.sh/check.ps1 checks before pruning redundant prose. Use when prose gotchas accumulate, local.md approaches rotation, or the user wants to convert recurring mistakes into automated checks.
+---
+
+# Graduate Solved Gotchas into Deterministic Checks
+
+Converts repeatable, mechanically checkable prose gotchas from `.agents/rules/local.md`, `GEMINI.md`, or `.agents/rules/project.md` into deterministic checks (0 prompt tokens forever, 100% enforcement), then prunes redundant prose.
+
+## Safety Rules
+- **Inspect first and confirm before mutating shared configs:** Always read existing tests, linter configs, and `check.sh` / `check.ps1` first, then present the classification table and ask confirmation before editing committed test/lint/CI files or pruning prose entries.
+- **Keep checks strictly read-only & non-destructive:** Never add auto-fix flags (`--fix`, `--write`), deploys, migrations, or external mutations to `check.sh` / `check.ps1`.
+- **Keep checks fast, hermetic, and secret-free:** Only graduate invariants that run offline and deterministically without credentials or flaky network calls.
+- **Respect the prose boundary:** Do **not** force non-lintable traps into brittle checks—keep machine/environment quirks, external service caveats, and architectural "why X over Y" rationale in prose.
+- **Stay silent if nothing is initialized:** If none of `.agents/rules/local.md`, `GEMINI.md`, or `.agents/rules/project.md` exist, report that and stop without creating new memory files.
+
+## Steps
+
+### 1. Gather prose gotchas and existing checks (read-only)
+Read in parallel (skip missing files):
+- `.agents/rules/local.md` (**Solved Gotchas & Local Quirks** section and any `[YYYY-MM-DD]` gotcha lines; also note byte size vs. the ~15 KB rotation threshold)
+- `GEMINI.md` and/or `.agents/rules/project.md` (**Lessons already paid for** section and any hard invariants)
+- Existing verification surface: `check.sh`, `check.ps1`, linter/typechecker configs, and relevant unit test files
+
+### 2. Classify every entry
+Assign each prose gotcha to exactly one bucket:
+1. **`ALREADY ENFORCED`** — Already caught by an existing test, lint rule, or `check.sh` / `check.ps1` assertion (cite the exact file/check). Safe to prune the redundant prose line (or trim it if no architectural "why" is needed).
+2. **`GRADUATE`** — Repeatable, mechanically verifiable codebase invariant (regression bug, banned API/pattern, encoding/LF/ASCII constraint, schema/manifest rule, file-sync rule). Pick the **closest deterministic home** in priority order:
+   - **Unit / integration test** (best for behavioral regressions and edge cases)
+   - **Linter / typechecker / schema rule** (best for banned patterns and static invariants)
+   - **Read-only `check.sh` / `check.ps1` check** (best for repo-level hygiene: line endings, ASCII, sync checks, frontmatter, forbidden files/keys)
+3. **`KEEP AS PROSE`** — Machine-specific environment quirks, external vendor/cloud behavior, human workflow preferences, or architectural rationale that cannot be mechanically asserted.
+4. **`PRUNE OBSOLETE`** — Refers to deleted files, removed tools, or retired architecture (verify absence in the repo before proposing deletion).
+
+### 3. Present the graduation plan and confirm
+Output a concise table before making edits:
+- Columns: `Gotcha | Source | Bucket | Proposed Check / Action`
+- Ask the user to approve (or adjust) which `GRADUATE`, `ALREADY ENFORCED`, and `PRUNE OBSOLETE` items to execute—especially any edits to committed test suites or linter configs.
+
+### 4. Implement and prove each graduated check
+For each approved `GRADUATE` item:
+- Implement the narrowest deterministic test, lint rule, or read-only `check.sh` / `check.ps1` assertion (keep PowerShell scripts pure 7-bit ASCII with LF line endings).
+- Confirm the new check genuinely catches the failure mode (verify against a failing case/fixture or trace the exact failing condition) and passes cleanly on the current workspace.
+
+### 5. Prune graduated and obsolete prose
+Only **after** the new or existing deterministic checks pass:
+- Remove redundant prose bullets for `GRADUATE` and `ALREADY ENFORCED` items (keep a brief 1-line note only if non-obvious "why" context cannot live as a comment next to the check).
+- Remove approved `PRUNE OBSOLETE` bullets.
+- Confirm every edited rule file remains under the **24,000-byte** Antigravity cap (and `.agents/rules/local.md` stays healthy under ~15 KB).
+
+## Verification Step
+1. Run `./check.sh` (or `./check.ps1` on Windows) and any newly added or modified test/lint commands **after** the final edit, confirming fresh passes (an all-`SKIP` exit `0` is unverified, not a pass).
+2. Measure updated rule file sizes (`wc -c` on Unix or `(Get-Item ...).Length` in PowerShell) to confirm bytes saved and compliance with the 24,000-byte cap.
+3. Report a concise summary: counts for `GRADUATE`, `ALREADY ENFORCED` pruned, `PRUNE OBSOLETE`, and `KEEP AS PROSE`, exact check files added/updated, verification command results, and net bytes removed from prose rules.
 ````

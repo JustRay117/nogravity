@@ -108,6 +108,7 @@ $PluginFiles = @(
   "rules\skills-policy.md",
   "rules\verification.md",
   "skills\init-agent-setup\SKILL.md",
+  "skills\graduate-gotchas\SKILL.md",
   "hooks\lib.mjs",
   "hooks\pre-tool.mjs",
   "hooks\post-tool.mjs",
@@ -166,7 +167,7 @@ if ($Plugin -and $Uninstall) {
       $removed++
     }
     if (-not $DryRun) {
-      foreach ($sub in @("skills\init-agent-setup", "skills", "rules", "hooks", "assets", "")) {
+      foreach ($sub in @("skills\init-agent-setup", "skills\graduate-gotchas", "skills", "rules", "hooks", "assets", "")) {
         $d = if ($sub -eq "") { $PluginDst } else { Join-Path $PluginDst $sub }
         Remove-EmptyDirIfPresent $d
       }
@@ -189,7 +190,8 @@ if ($Uninstall) {
     "rules\verification.md",
     "rules\graphify.md",
     "rules\git-commands.md",
-    "skills\init-agent-setup\SKILL.md"
+    "skills\init-agent-setup\SKILL.md",
+    "skills\graduate-gotchas\SKILL.md"
   )
   $removed = 0
   $skipped = 0
@@ -229,6 +231,7 @@ if ($Uninstall) {
 
   if (-not $DryRun) {
     Remove-EmptyDirIfPresent (Join-Path $Target "skills\init-agent-setup")
+    Remove-EmptyDirIfPresent (Join-Path $Target "skills\graduate-gotchas")
     $verFile = Join-Path $Target ".nogravity-version"
     if (($skipped -eq 0) -and (Test-Path -LiteralPath $verFile -PathType Leaf)) {
       Remove-Item -LiteralPath $verFile -Force
@@ -251,7 +254,8 @@ if (-not $Plugin) {
     "rules\handover.md",
     "rules\skills-policy.md",
     "rules\verification.md",
-    "skills\init-agent-setup\SKILL.md"
+    "skills\init-agent-setup\SKILL.md",
+    "skills\graduate-gotchas\SKILL.md"
   )
 }
 if ($WithGraphify) { $Files += "rules\graphify.md" }
@@ -426,7 +430,7 @@ if ($skipped -gt 0) {
 }
 if ($Plugin) {
   $hasDup = $false
-  foreach ($loose in @("rules\handover.md", "rules\skills-policy.md", "rules\verification.md", "skills\init-agent-setup\SKILL.md")) {
+  foreach ($loose in @("rules\handover.md", "rules\skills-policy.md", "rules\verification.md", "skills\init-agent-setup\SKILL.md", "skills\graduate-gotchas\SKILL.md")) {
     if (Test-Path -LiteralPath (Join-Path $Target $loose)) {
       $hasDup = $true
       break
