@@ -42,7 +42,7 @@ function runHook(scriptRelPath, payload, envOverrides = {}) {
     cwd: ROOT,
     input,
     encoding: "utf8",
-    timeout: 5000,
+    timeout: 6000,
     env: buildEnv(envOverrides),
   });
   return JSON.parse(stdout.trim());
@@ -61,7 +61,7 @@ function writeExecutableMock(binDir, name, jsBody, { silent = false } = {}) {
   fs.writeFileSync(jsPath, jsBody, "utf8");
   if (process.platform === "win32") {
     const cmdPath = path.join(binDir, `${name}.cmd`);
-    const redirect = silent ? " >nul 2>&1" : "";
+    const redirect = silent ? " <nul >nul 2>&1" : "";
     fs.writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "${jsPath}" %*${redirect}\r\n`, "utf8");
     return cmdPath;
   }

@@ -1117,7 +1117,7 @@ test("auto-learning graduation: names check script when present and hints /gradu
     assert.match(stopBacklog.reason, /8 prose gotcha\(s\) accumulated/);
     assert.match(stopBacklog.reason, /\/graduate-gotchas/);
 
-    // 3. Large local.md (>= 12 KB) even with < 8 gotchas -> names ./check.sh and local.md KB hint
+    // 3. Large local.md (>= 12 KB) even with < 8 gotchas -> names platform-preferred check script and local.md KB hint
     fs.unlinkSync(path.join(repoDir, "GEMINI.md"));
     fs.writeFileSync(path.join(repoDir, "check.sh"), "#!/usr/bin/env bash\nexit 0\n");
     const bigNote = "x".repeat(12500);
@@ -1127,7 +1127,7 @@ test("auto-learning graduation: names check script when present and hints /gradu
     );
     const stopLarge = triggerRecovery("conv-grad-3");
     assert.equal(stopLarge.decision, "continue");
-    assert.match(stopLarge.reason, /`\.\/check\.sh`/);
+    assert.match(stopLarge.reason, process.platform === "win32" ? /`\.\/check\.ps1`/ : /`\.\/check\.sh`/);
     assert.match(stopLarge.reason, /`\.agents\/rules\/local\.md` is ~12 KB/);
     assert.match(stopLarge.reason, /\/graduate-gotchas/);
   } finally {

@@ -73,13 +73,26 @@ function Test-EntryExists {
   return ($null -ne (Get-ItemIfExists $Path))
 }
 
+function Get-FileSha256Hex {
+  param([string]$Path)
+  # Uses .NET SHA256 directly instead of Get-FileHash so it works in Windows PowerShell 5.1
+  # even when PSModulePath is inherited from a PowerShell 7 parent process.
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $stream = [System.IO.File]::OpenRead($Path)
+  try {
+    $bytes = $sha.ComputeHash($stream)
+    return ([System.BitConverter]::ToString($bytes) -replace "-", "")
+  } finally {
+    $stream.Dispose()
+    $sha.Dispose()
+  }
+}
+
 function Test-FilesEqual {
   param([string]$PathA, [string]$PathB)
   if (-not (Test-Path -LiteralPath $PathA -PathType Leaf)) { return $false }
   if (-not (Test-Path -LiteralPath $PathB -PathType Leaf)) { return $false }
-  $hashA = (Get-FileHash -LiteralPath $PathA -Algorithm SHA256).Hash
-  $hashB = (Get-FileHash -LiteralPath $PathB -Algorithm SHA256).Hash
-  return ($hashA -eq $hashB)
+  return ((Get-FileSha256Hex $PathA) -eq (Get-FileSha256Hex $PathB))
 }
 
 function Test-IsReparsePoint {
