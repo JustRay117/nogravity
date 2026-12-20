@@ -13,7 +13,7 @@ Maintain a single concise handover file at `HANDOVER.md` (repo root — excluded
 - **Only** update `HANDOVER.md` when it already exists (or the user explicitly asks to create it) — never auto-create `HANDOVER.md` in an uninitialized or third-party repo.
 - Update only after checks pass or when wrapping up (never mid-debugging), when the user asks for a handover, or after significant changes: architecture/design decisions, new/modified features, schema/API changes, config/infra/server/cloud changes, root-cause bug fixes, or unresolved blockers.
 - Prune resolved blockers and outdated completed items when updating so the file stays genuinely under ~150 lines over time.
-- **Auto-learn in initialized repos:** Without waiting to be asked, log a 1-line **Solved Gotcha** (`[YYYY-MM-DD] symptom -> root cause -> fix / dead end`, no secrets) whenever you recover from a non-obvious bug/repo trap or receive a repeatable repo-specific user correction — in `.agents/rules/local.md` (machine/private; rotate past ~15 KB) or `GEMINI.md` / `.agents/rules/project.md` **Lessons already paid for** (project-wide), **only** if that file already exists (skip trivial typos and one-offs). When a codebase gotcha repeats or is mechanically checkable (regression bug, banned pattern, config/sync invariant), prefer graduating it into a unit test, lint rule, or read-only `./check.sh` / `./check.ps1` check (ask first before modifying shared repo lint/test configs) and prune the redundant prose line.
+- **Auto-learn in initialized repos:** Without waiting to be asked, log a 1-line **Solved Gotcha** (`[YYYY-MM-DD] symptom -> root cause -> fix / dead end`, no secrets) whenever you recover from a non-obvious bug/repo trap or receive a repeatable repo-specific user correction — in `.agents/rules/local.md` (machine/private; rotate past ~15 KB to `.agents/local-history.md`) or `GEMINI.md` / `.agents/rules/project.md` (or `AGENTS.md` / `CLAUDE.md` in cross-client initialized repos) **Lessons already paid for** (project-wide), **only** if that file already exists (skip trivial typos and one-offs). When a codebase gotcha repeats or is mechanically checkable (regression bug, banned pattern, config/sync invariant), prefer graduating it into a unit test, lint rule, or read-only `./check.sh` / `./check.ps1` check (ask first before modifying shared repo lint/test configs) and prune the redundant prose line.
 - **Do NOT** update it for minor Q&A, quick lookups, or trivial edits.
 
 ## Required sections
@@ -26,7 +26,7 @@ Maintain a single concise handover file at `HANDOVER.md` (repo root — excluded
 7. **Relevant Files to Read First:** Exact paths for a fresh session.
 
 ## Safety
-- **Never** include secrets, passwords, API/cloud keys, tokens, or `.env` contents.
+- **Never** include secrets, passwords, API/cloud keys, tokens, or `.env` contents (and avoid real private IPs/hostnames if `HANDOVER.md` is tracked in git).
 - State only verified facts; mark anything untested or unconfirmed explicitly.
 
 ---
@@ -36,7 +36,7 @@ Maintain a single concise handover file at `HANDOVER.md` (repo root — excluded
 Maintain reusable project runbooks under `.agents/skills/<name>/SKILL.md` automatically (auto-create/update and report in the reply), while keeping the skill list lean and high-signal.
 
 ## When to create or update
-- **Only** auto-create project skills in repos initialized for this workflow (`.agents/skills/` exists alongside `GEMINI.md`, `HANDOVER.md`, or `.agents/rules/local.md`) or when the user explicitly asks — never auto-create skills in an uninitialized or upstream third-party repo you are only inspecting or patching.
+- **Only** auto-create project skills in repos initialized for this workflow (`.agents/skills/` exists alongside `GEMINI.md`, `.agents/rules/project.md`, `HANDOVER.md`, or `.agents/rules/local.md`) or when the user explicitly asks — never auto-create skills in an uninitialized or upstream third-party repo you are only inspecting or patching.
 - **Create** a new skill only when a workflow is **all three**:
   1. Multi-step (3+ steps) or error-prone if done from memory.
   2. Specific to this project/environment (not general coding knowledge).
@@ -46,7 +46,7 @@ Maintain reusable project runbooks under `.agents/skills/<name>/SKILL.md` automa
 
 ## Required format & safety
 - Path: `.agents/skills/<lowercase-hyphen-name>/SKILL.md`
-- YAML frontmatter with `name` and a third-person `description` stating **what** it does and **when** to trigger it.
+- YAML frontmatter with `name` (matching `<lowercase-hyphen-name>`) and a third-person `description` stating **what** it does and **when** to trigger it.
 - Keep concise (~50–100 lines): safety rules, ordered steps, and an explicit **verification step**.
 - **Never** include secrets, passwords, API/cloud keys, tokens, or real server names/IPs — use generic placeholders (`<name>`, `<user>@<host>`).
 - Do not `git add` or commit newly auto-created or updated `.agents/skills/` files until the user reviews them.
@@ -63,9 +63,9 @@ Never guess facts you can inspect, and never claim a bug is fixed, tests pass, o
 - **Prove root causes:** For bugs, confirm the failure or trace the exact cause in code/logs before patching; when requirements or intent are genuinely ambiguous, ask instead of assuming silently.
 
 ## Verification Before Completion
-- **Run before claiming:** After finishing edits to code, scripts, or configs, run the relevant read-only verification command in the current turn and check its actual exit code and output before reporting success.
+- **Run before claiming:** After finishing edits to code, scripts, or configs, run the relevant read-only verification command directly (without piping output in ways that mask exit codes, unless `pipefail` is enabled) in the current turn and check its actual exit code and output before reporting success.
 - **Prefer `./check.sh` / `./check.ps1`:** If `./check.sh` (or `./check.ps1` on Windows) exists in the repo root, run it before wrapping up (or run the narrowest targeted test/lint/build command during iteration, then the repo check script at the end). If neither exists, run the repo's appropriate native check (tests, linter, typecheck, `bash -n`, `terraform validate`, etc.).
-- **No stale passes:** Any edit made *after* a passing run invalidates that pass — re-run the check before declaring completion (updating `HANDOVER.md` after code checks pass does not invalidate code verification).
+- **No stale passes:** Any edit made *after* a passing run invalidates that pass — re-run the check before declaring completion (updating `HANDOVER.md` or logging 1-line prose gotchas in `.agents/rules/local.md`, `GEMINI.md`, or `.agents/rules/project.md` after code checks pass does not invalidate code verification unless a doc/frontmatter check applies; graduating a gotcha into tests, lint rules, or `check.sh`/`check.ps1` **does** require re-running checks).
 - **Report concisely:** Cite the command run and a concise pass/fail/skip summary (do not dump raw passing logs; include relevant error output only when a check fails).
 - **Be explicit when unverified:** If verification cannot be run (missing local tool, no test suite, sandbox restriction, or external/production environment) — or if `./check.sh` / `./check.ps1` exits `0` with all checks `SKIP` — treat it as **unverified** (not a pass) and explicitly state what was not verified and why.
 - **Stay non-destructive:** Never run auto-fixers (`--fix`), deploys, migrations, or production mutations just to verify without explicit user confirmation.

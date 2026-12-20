@@ -47,25 +47,49 @@ const cwd = payload.cwd || (Array.isArray(payload.workspacePaths) ? payload.work
 
 // Priority 1: verification guard whenever code/config edits remain unverified.
 if (state.dirtyFiles && state.dirtyFiles.length > 0) {
-  const preferredCheck = detectCheckScript(cwd) || "the relevant read-only verification command";
+  const verifyKey = `${state.verifyRevision || 0}:${[...state.dirtyFiles].sort().join("\0")}`;
+  if (state.verifyNudgedKey !== verifyKey) {
+    // Remember this dirty revision so once the agent acknowledges why checks could not run,
+    // later unrelated Q&A turns are not blocked again unless new edits or checks occur.
+    state.verifyNudgedKey = verifyKey;
+    state.updatedAt = Date.now();
+    writeState(stateFile, state);
 
-  const sample = state.dirtyFiles.slice(0, 4).join(", ");
-  const extra = state.dirtyFiles.length > 4 ? ` (+${state.dirtyFiles.length - 4} more)` : "";
-  const reason = `nogravity verification guard: ${state.dirtyFiles.length} code/config file(s) (${sample}${extra}) were edited after the last passing verification run. Run ${preferredCheck} and inspect its output before completing — or explicitly state what could not be verified and why.`;
-  continueStop(reason);
+    const preferredCheck = detectCheckScript(cwd) || "the relevant read-only verification command";
+    const sample = state.dirtyFiles.slice(0, 4).join(", ");
+    const extra = state.dirtyFiles.length > 4 ? ` (+${state.dirtyFiles.length - 4} more)` : "";
+    const reason = `nogravity verification guard: ${state.dirtyFiles.length} code/config file(s) (${sample}${extra}) were edited after the last passing verification run. Run ${preferredCheck} and inspect its output before completing — or explicitly state what could not be verified and why.`;
+    continueStop(reason);
+  }
 }
 
 // Priority 2: repo-scoped automatic learning reflection after verified recovery in initialized repos.
 if (state.recoveredAfterFailure && !state.learnedThisCycle && !state.reflectionNudged) {
-  const { hasLocalMd, hasGeminiMd, hasProjectMd } = detectLearningTargets(cwd);
-  if (!hasLocalMd && !hasGeminiMd && !hasProjectMd) {
+  const { hasLocalMd, hasGeminiMd, hasProjectMd, hasClaudeMd, hasAgentsMd } = detectLearningTargets(cwd);
+  if (!hasLocalMd && !hasGeminiMd && !hasProjectMd && !hasClaudeMd && !hasAgentsMd) {
+    // Reset cycle so failures in an uninitialized repo never fire stale nudges if initialized later.
+    state.recoveredAfterFailure = false;
+    state.failureCount = 0;
+    state.failedAfterEdit = false;
+    state.failedCommands = [];
+    state.failedExecutables = [];
+    state.updatedAt = Date.now();
+    writeState(stateFile, state);
     allowStop();
   }
 
   const failureCount = state.failureCount || 1;
   const cmdSummary = (state.failedCommands || []).slice(0, 3).join("; ");
   const cmdNote = cmdSummary ? ` (${cmdSummary})` : "";
-  const projectFile = hasGeminiMd ? "`GEMINI.md`" : hasProjectMd ? "`.agents/rules/project.md`" : "";
+  const projectFile = hasGeminiMd
+    ? "`GEMINI.md`"
+    : hasProjectMd
+      ? "`.agents/rules/project.md`"
+      : hasClaudeMd
+        ? "`CLAUDE.md`"
+        : hasAgentsMd
+          ? "`AGENTS.md`"
+          : "";
   const targetNote =
     hasLocalMd && projectFile
       ? `\`.agents/rules/local.md\` (machine/local) or ${projectFile} (**Lessons already paid for**, project-wide)`
@@ -90,6 +114,7 @@ if (state.recoveredAfterFailure && !state.learnedThisCycle && !state.reflectionN
   state.failureCount = 0;
   state.failedAfterEdit = false;
   state.failedCommands = [];
+  state.failedExecutables = [];
   state.updatedAt = Date.now();
   writeState(stateFile, state);
 

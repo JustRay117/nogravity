@@ -51,12 +51,27 @@ if ($Help) {
   exit 0
 }
 
+if ([string]::IsNullOrWhiteSpace($Target) -or $Target.StartsWith("-")) {
+  throw "Error: -Target requires a directory path (cannot start with '-')"
+}
+
 if ($All) {
   $WithGraphify = $true
   $WithGitCommands = $true
 }
 
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ScriptDir = [System.IO.Path]::GetFullPath((Split-Path -Parent $MyInvocation.MyCommand.Path)).TrimEnd("\", "/")
+
+function Get-ItemIfExists {
+  param([string]$Path)
+  # Uses Get-Item -Force instead of Test-Path so dangling symlinks are detected on PS 5.1.
+  return Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+}
+
+function Test-EntryExists {
+  param([string]$Path)
+  return ($null -ne (Get-ItemIfExists $Path))
+}
 
 function Test-FilesEqual {
   param([string]$PathA, [string]$PathB)
@@ -69,17 +84,29 @@ function Test-FilesEqual {
 
 function Test-IsReparsePoint {
   param([string]$Path)
-  if (-not (Test-Path -LiteralPath $Path)) { return $false }
-  $item = Get-Item -LiteralPath $Path -Force
+  $item = Get-ItemIfExists $Path
+  if ($null -eq $item) { return $false }
   return (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+}
+
+function Test-IsDirectoryEntry {
+  param($Item)
+  if ($null -eq $Item) { return $false }
+  return (($Item.Attributes -band [System.IO.FileAttributes]::Directory) -ne 0)
 }
 
 function Get-LinkTargetNormalized {
   param([string]$Path)
-  $item = Get-Item -LiteralPath $Path -Force
+  $item = Get-ItemIfExists $Path
+  if ($null -eq $item) { return "" }
   $t = $item.Target
   if ($t -is [array]) { $t = $t[0] }
   if ([string]::IsNullOrEmpty($t)) { return "" }
+  if (-not [System.IO.Path]::IsPathRooted($t)) {
+    $parentDir = Split-Path -Parent $Path
+    if ([string]::IsNullOrEmpty($parentDir)) { $parentDir = (Get-Location).ProviderPath }
+    $t = Join-Path $parentDir $t
+  }
   return [System.IO.Path]::GetFullPath($t).TrimEnd("\", "/")
 }
 
@@ -90,9 +117,25 @@ function Remove-DirectorySymlinkSafe {
   [System.IO.Directory]::Delete($DirPath)
 }
 
+function Remove-EntrySafe {
+  param([string]$Path)
+  $item = Get-ItemIfExists $Path
+  if ($null -eq $item) { return }
+  $isReparse = (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+  $isDir = (($item.Attributes -band [System.IO.FileAttributes]::Directory) -ne 0)
+  if ($isReparse -and $isDir) {
+    Remove-DirectorySymlinkSafe $Path
+  } elseif ($isReparse) {
+    [System.IO.File]::Delete($Path)
+  } else {
+    Remove-Item -LiteralPath $Path -Force
+  }
+}
+
 function Remove-EmptyDirIfPresent {
   param([string]$DirPath)
-  if (Test-Path -LiteralPath $DirPath -PathType Container) {
+  $item = Get-ItemIfExists $DirPath
+  if (($null -ne $item) -and (Test-IsDirectoryEntry $item) -and (-not (Test-IsReparsePoint $DirPath))) {
     $children = @(Get-ChildItem -LiteralPath $DirPath -Force)
     if ($children.Count -eq 0) {
       Remove-Item -LiteralPath $DirPath -Force
@@ -115,13 +158,31 @@ $PluginFiles = @(
   "hooks\stop-verify.mjs"
 )
 
+$AllLooseFiles = @(
+  "rules\handover.md",
+  "rules\skills-policy.md",
+  "rules\verification.md",
+  "rules\graphify.md",
+  "rules\git-commands.md",
+  "skills\init-agent-setup\SKILL.md",
+  "skills\graduate-gotchas\SKILL.md"
+)
+
+function Test-HasRemainingNogravityFiles {
+  if (Test-EntryExists (Join-Path $Target "plugins\nogravity")) { return $true }
+  foreach ($rel in $AllLooseFiles) {
+    if (Test-EntryExists (Join-Path $Target $rel)) { return $true }
+  }
+  return $false
+}
+
 if ($Plugin -and $Uninstall) {
   $PluginDst = Join-Path $Target "plugins\nogravity"
   $removed = 0
   $skipped = 0
   $absent = 0
 
-  if (-not (Test-Path -LiteralPath $PluginDst)) {
+  if (-not (Test-EntryExists $PluginDst)) {
     $absent = 1
   } elseif (Test-IsReparsePoint $PluginDst) {
     $normSrc = [System.IO.Path]::GetFullPath($ScriptDir).TrimEnd("\", "/")
@@ -130,7 +191,7 @@ if ($Plugin -and $Uninstall) {
       if ($DryRun) {
         Write-Host "DRY-RUN  REMOVE $PluginDst"
       } else {
-        Remove-DirectorySymlinkSafe $PluginDst
+        Remove-EntrySafe $PluginDst
         Write-Host "REMOVE   $PluginDst"
       }
       $removed = 1
@@ -142,7 +203,7 @@ if ($Plugin -and $Uninstall) {
     foreach ($rel in $PluginFiles) {
       $src = Join-Path $ScriptDir $rel
       $dst = Join-Path $PluginDst $rel
-      if (-not (Test-Path -LiteralPath $dst)) {
+      if (-not (Test-EntryExists $dst)) {
         $absent++
         continue
       }
@@ -161,7 +222,7 @@ if ($Plugin -and $Uninstall) {
       if ($DryRun) {
         Write-Host "DRY-RUN  REMOVE $dst"
       } else {
-        Remove-Item -LiteralPath $dst -Force
+        Remove-EntrySafe $dst
         Write-Host "REMOVE   $dst"
       }
       $removed++
@@ -174,34 +235,84 @@ if ($Plugin -and $Uninstall) {
     }
   }
 
+  # Also remove requested optional loose rules (e.g., -Plugin -WithGitCommands -Uninstall)
+  $optLoose = @()
+  if ($WithGraphify) { $optLoose += "rules\graphify.md" }
+  if ($WithGitCommands) { $optLoose += "rules\git-commands.md" }
+  foreach ($rel in $optLoose) {
+    $src = Join-Path (Join-Path $ScriptDir "config") $rel
+    $dst = Join-Path $Target $rel
+    if (-not (Test-EntryExists $dst)) {
+      $absent++
+      continue
+    }
+    $safeToRemove = $false
+    if (Test-IsReparsePoint $dst) {
+      $normSrc = [System.IO.Path]::GetFullPath($src).TrimEnd("\", "/")
+      if ((Get-LinkTargetNormalized $dst) -ieq $normSrc) { $safeToRemove = $true }
+    } elseif (Test-FilesEqual $src $dst) {
+      $safeToRemove = $true
+    }
+    if ((-not $safeToRemove) -and (-not $Force)) {
+      Write-Host "SKIP     $rel (modified or not installed from this checkout; use -Force to remove)"
+      $skipped++
+      continue
+    }
+    if ($DryRun) {
+      Write-Host "DRY-RUN  REMOVE $dst"
+    } else {
+      Remove-EntrySafe $dst
+      Write-Host "REMOVE   $dst"
+    }
+    $removed++
+  }
+
+  $verFile = Join-Path $Target ".nogravity-version"
+  if (($skipped -eq 0) -and (Test-Path -LiteralPath $verFile -PathType Leaf)) {
+    if ($DryRun) {
+      $otherLoose = $false
+      foreach ($rel in $AllLooseFiles) {
+        if (($rel -eq "rules\graphify.md") -and $WithGraphify) { continue }
+        if (($rel -eq "rules\git-commands.md") -and $WithGitCommands) { continue }
+        if (Test-EntryExists (Join-Path $Target $rel)) { $otherLoose = $true; break }
+      }
+      if (-not $otherLoose) {
+        Write-Host "DRY-RUN  REMOVE $verFile"
+      }
+    } elseif (-not (Test-HasRemainingNogravityFiles)) {
+      Remove-Item -LiteralPath $verFile -Force
+      Write-Host "REMOVE   $verFile"
+    }
+  }
+
   Write-Host ""
   $mode = if ($DryRun) { "plugin uninstall, dry-run" } else { "plugin uninstall" }
   Write-Host "Done ($mode): $removed removed, $skipped skipped, $absent not present."
   if ($skipped -gt 0) {
     Write-Host "Review skipped files before re-running with -Force."
   }
+  if (-not $DryRun) {
+    $remOpt = @()
+    foreach ($opt in @("rules\graphify.md", "rules\git-commands.md")) {
+      if (Test-EntryExists (Join-Path $Target $opt)) { $remOpt += $opt }
+    }
+    if ($remOpt.Count -gt 0) {
+      Write-Host ("Note: optional loose rule(s) remain under $Target (" + ($remOpt -join ", ") + "). Pass -WithGraphify / -WithGitCommands / -All to remove them too.")
+    }
+  }
   exit 0
 }
 
 if ($Uninstall) {
-  $AllFiles = @(
-    "rules\handover.md",
-    "rules\skills-policy.md",
-    "rules\verification.md",
-    "rules\graphify.md",
-    "rules\git-commands.md",
-    "skills\init-agent-setup\SKILL.md",
-    "skills\graduate-gotchas\SKILL.md"
-  )
   $removed = 0
   $skipped = 0
   $absent = 0
 
-  foreach ($rel in $AllFiles) {
+  foreach ($rel in $AllLooseFiles) {
     $src = Join-Path (Join-Path $ScriptDir "config") $rel
     $dst = Join-Path $Target $rel
 
-    if (-not (Test-Path -LiteralPath $dst)) {
+    if (-not (Test-EntryExists $dst)) {
       $absent++
       continue
     }
@@ -223,7 +334,7 @@ if ($Uninstall) {
     if ($DryRun) {
       Write-Host "DRY-RUN  REMOVE $dst"
     } else {
-      Remove-Item -LiteralPath $dst -Force
+      Remove-EntrySafe $dst
       Write-Host "REMOVE   $dst"
     }
     $removed++
@@ -232,8 +343,14 @@ if ($Uninstall) {
   if (-not $DryRun) {
     Remove-EmptyDirIfPresent (Join-Path $Target "skills\init-agent-setup")
     Remove-EmptyDirIfPresent (Join-Path $Target "skills\graduate-gotchas")
-    $verFile = Join-Path $Target ".nogravity-version"
-    if (($skipped -eq 0) -and (Test-Path -LiteralPath $verFile -PathType Leaf)) {
+  }
+  $verFile = Join-Path $Target ".nogravity-version"
+  if (($skipped -eq 0) -and (Test-Path -LiteralPath $verFile -PathType Leaf)) {
+    if ($DryRun) {
+      if (-not (Test-EntryExists (Join-Path $Target "plugins\nogravity"))) {
+        Write-Host "DRY-RUN  REMOVE $verFile"
+      }
+    } elseif (-not (Test-HasRemainingNogravityFiles)) {
       Remove-Item -LiteralPath $verFile -Force
       Write-Host "REMOVE   $verFile"
     }
@@ -272,7 +389,7 @@ function Install-SingleFile {
     throw "Missing source file: $SrcPath"
   }
 
-  $exists = Test-Path -LiteralPath $DstPath
+  $exists = Test-EntryExists $DstPath
   $action = ""
 
   if ($exists) {
@@ -309,7 +426,7 @@ function Install-SingleFile {
     New-Item -ItemType Directory -Path $parent -Force | Out-Null
   }
   if ($exists) {
-    Remove-Item -LiteralPath $DstPath -Force
+    Remove-EntrySafe $DstPath
   }
   if ($Symlink) {
     try {
@@ -327,10 +444,10 @@ if ($Plugin) {
   $PluginDst = Join-Path $Target "plugins\nogravity"
   if ($Symlink) {
     $normSrc = [System.IO.Path]::GetFullPath($ScriptDir).TrimEnd("\", "/")
-    if ((Test-Path -LiteralPath $PluginDst) -and (Test-IsReparsePoint $PluginDst) -and ((Get-LinkTargetNormalized $PluginDst) -ieq $normSrc)) {
+    if ((Test-EntryExists $PluginDst) -and (Test-IsReparsePoint $PluginDst) -and ((Get-LinkTargetNormalized $PluginDst) -ieq $normSrc)) {
       Write-Host "OK       plugins\nogravity (already linked)"
       $unchanged++
-    } elseif (Test-Path -LiteralPath $PluginDst) {
+    } elseif (Test-EntryExists $PluginDst) {
       if (-not $Force) {
         Write-Host "SKIP     plugins\nogravity (exists and differs; re-run with -Force to replace)"
         $skipped++
@@ -339,7 +456,7 @@ if ($Plugin) {
           Write-Host "DRY-RUN  REPLACE plugins\nogravity -> $PluginDst"
         } else {
           if (Test-IsReparsePoint $PluginDst) {
-            Remove-DirectorySymlinkSafe $PluginDst
+            Remove-EntrySafe $PluginDst
           } else {
             Remove-Item -LiteralPath $PluginDst -Recurse -Force
           }
@@ -374,10 +491,39 @@ if ($Plugin) {
       $installed++
     }
   } else {
-    foreach ($rel in $PluginFiles) {
-      $src = Join-Path $ScriptDir $rel
-      $dst = Join-Path $PluginDst $rel
-      Install-SingleFile -SrcPath $src -DstPath $dst -Label "plugins\nogravity\$rel"
+    $skipPluginCopy = $false
+    $replacingPluginEntry = $false
+    $pluginItem = Get-ItemIfExists $PluginDst
+    if (($null -ne $pluginItem) -and ((Test-IsReparsePoint $PluginDst) -or (-not (Test-IsDirectoryEntry $pluginItem)))) {
+      if (-not $Force) {
+        Write-Host "SKIP     plugins\nogravity (exists as symlink/non-directory; re-run with -Force to replace with copied files)"
+        $skipped++
+        $skipPluginCopy = $true
+      } else {
+        $replacingPluginEntry = $true
+        if ($DryRun) {
+          Write-Host "DRY-RUN  UNLINK $PluginDst"
+        } else {
+          Remove-EntrySafe $PluginDst
+          Write-Host "UNLINK   $PluginDst"
+        }
+      }
+    }
+
+    if (-not $skipPluginCopy) {
+      foreach ($rel in $PluginFiles) {
+        $src = Join-Path $ScriptDir $rel
+        $dst = Join-Path $PluginDst $rel
+        if ($replacingPluginEntry -and $DryRun) {
+          if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {
+            throw "Missing source file: $src"
+          }
+          Write-Host "DRY-RUN  COPY plugins\nogravity\$rel -> $dst"
+          $installed++
+          continue
+        }
+        Install-SingleFile -SrcPath $src -DstPath $dst -Label "plugins\nogravity\$rel"
+      }
     }
   }
 }
@@ -431,7 +577,7 @@ if ($skipped -gt 0) {
 if ($Plugin) {
   $hasDup = $false
   foreach ($loose in @("rules\handover.md", "rules\skills-policy.md", "rules\verification.md", "skills\init-agent-setup\SKILL.md", "skills\graduate-gotchas\SKILL.md")) {
-    if (Test-Path -LiteralPath (Join-Path $Target $loose)) {
+    if (Test-EntryExists (Join-Path $Target $loose)) {
       $hasDup = $true
       break
     }

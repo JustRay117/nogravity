@@ -5,15 +5,33 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { getStateFile } from "../hooks/lib.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-function runHook(scriptRelPath, payload) {
+function buildEnv(envOverrides = {}) {
+  const merged = { ...process.env, NOGRAVITY_EXTERNAL_GUARDS: "0" };
+  for (const [k, v] of Object.entries(envOverrides)) {
+    if (process.platform === "win32") {
+      const lower = k.toLowerCase();
+      for (const existingKey of Object.keys(merged)) {
+        if (existingKey.toLowerCase() === lower) {
+          delete merged[existingKey];
+        }
+      }
+    }
+    merged[k] = v;
+  }
+  return merged;
+}
+
+function runHook(scriptRelPath, payload, envOverrides = {}) {
   const stdout = execFileSync(process.execPath, [path.join(ROOT, scriptRelPath)], {
     cwd: ROOT,
     input: JSON.stringify(payload),
     encoding: "utf8",
     timeout: 5000,
+    env: buildEnv(envOverrides),
   });
   return JSON.parse(stdout.trim());
 }
@@ -107,101 +125,126 @@ test("pre-tool allows safe memory writes and non-memory source writes", () => {
 });
 
 test("pre-tool asks before staging or committing .agents/skills/ changes (but allows .gitkeep)", () => {
-  const r1 = runHook("hooks/pre-tool.mjs", {
-    cwd: ROOT,
-    toolCall: {
-      name: "run_command",
-      args: { CommandLine: "git add .agents/skills/deploy/SKILL.md" },
-    },
-  });
-  assert.equal(r1.decision, "ask");
+  const repoDir = makeTempDir("nogravity-skills-guard-");
+  const artifactDir = makeTempDir("nogravity-skills-art-");
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: repoDir });
 
-  // Windows path separator
-  const r2 = runHook("hooks/pre-tool.mjs", {
-    cwd: ROOT,
-    toolCall: {
-      name: "run_command",
-      args: { CommandLine: "git add .agents\\skills\\deploy\\SKILL.md" },
-    },
-  });
-  assert.equal(r2.decision, "ask");
+    const r1 = runHook("hooks/pre-tool.mjs", {
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: {
+        name: "run_command",
+        args: { CommandLine: "git add .agents/skills/deploy/SKILL.md" },
+      },
+    });
+    assert.equal(r1.decision, "ask");
 
-  // .gitkeep alone is allowed
-  const r3 = runHook("hooks/pre-tool.mjs", {
-    cwd: ROOT,
-    toolCall: {
-      name: "run_command",
-      args: { CommandLine: "git add .agents/skills/.gitkeep" },
-    },
-  });
-  assert.equal(r3.decision, "allow");
+    // Windows path separator
+    const r2 = runHook("hooks/pre-tool.mjs", {
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: {
+        name: "run_command",
+        args: { CommandLine: "git add .agents\\skills\\deploy\\SKILL.md" },
+      },
+    });
+    assert.equal(r2.decision, "ask");
 
-  // .gitkeep + actual skill still triggers ask
-  const r4 = runHook("hooks/pre-tool.mjs", {
-    cwd: ROOT,
-    toolCall: {
-      name: "run_command",
-      args: { CommandLine: "git add .agents/skills/.gitkeep .agents/skills/deploy/SKILL.md" },
-    },
-  });
-  assert.equal(r4.decision, "ask");
+    // .gitkeep alone is allowed
+    const r3 = runHook("hooks/pre-tool.mjs", {
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: {
+        name: "run_command",
+        args: { CommandLine: "git add .agents/skills/.gitkeep" },
+      },
+    });
+    assert.equal(r3.decision, "allow");
+
+    // .gitkeep + actual skill still triggers ask
+    const r4 = runHook("hooks/pre-tool.mjs", {
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: {
+        name: "run_command",
+        args: { CommandLine: "git add .agents/skills/.gitkeep .agents/skills/deploy/SKILL.md" },
+      },
+    });
+    assert.equal(r4.decision, "ask");
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(artifactDir, { recursive: true, force: true });
+  }
 });
 
 test("pre-tool asks on destructive git, filesystem, disk, and DB commands without false positives", () => {
-  const shouldAsk = [
-    "git push --force origin feat",
-    "git push -f origin main",
-    "git push --force-with-lease origin main",
-    "git push --delete origin master",
-    "git reset --hard HEAD~1",
-    "git clean -fd",
-    "git checkout -- .",
-    "git checkout .",
-    "git restore .",
-    "git branch -D feature-x",
-    "git stash clear",
-    "sudo rm -rf /",
-    "rm -rf ~/",
-    "rm -rf $HOME",
-    "rm -rf .",
-    "Remove-Item -Recurse -Force C:\\",
-    "rmdir /s /q C:\\Users",
-    "dd if=/dev/zero of=/dev/sda bs=1M",
-    'psql -c "DROP TABLE users;"',
-    'bash -c "git reset --hard"',
-    "git status && git clean -fdx",
-  ];
+  const repoDir = makeTempDir("nogravity-destructive-");
+  const artifactDir = makeTempDir("nogravity-destructive-art-");
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: repoDir });
 
-  for (const cmd of shouldAsk) {
-    const res = runHook("hooks/pre-tool.mjs", {
-      cwd: ROOT,
-      toolCall: { name: "run_command", args: { CommandLine: cmd } },
-    });
-    assert.equal(res.decision, "ask", `Expected 'ask' for: ${cmd}`);
-    assert.match(res.reason, /destructive-command guard/);
-  }
+    const shouldAsk = [
+      "git push --force origin feat",
+      "git push -f origin main",
+      "git push --force-with-lease origin main",
+      "git push --delete origin master",
+      "git reset --hard HEAD~1",
+      "git clean -fd",
+      "git checkout -- .",
+      "git checkout .",
+      "git restore .",
+      "git branch -D feature-x",
+      "git stash clear",
+      "sudo rm -rf /",
+      "rm -rf ~/",
+      "rm -rf $HOME",
+      "rm -rf .",
+      "Remove-Item -Recurse -Force C:\\",
+      "rmdir /s /q C:\\Users",
+      "dd if=/dev/zero of=/dev/sda bs=1M",
+      'psql -c "DROP TABLE users;"',
+      'bash -c "git reset --hard"',
+      "git status && git clean -fdx",
+    ];
 
-  const shouldAllow = [
-    "git push --force-with-lease origin feat/branch",
-    "git push origin main",
-    "git clean -nfd",
-    "git restore --staged .",
-    "git checkout main",
-    "git checkout -b feat/new",
-    "git branch -d merged-branch",
-    "rm -rf /tmp/nogravity-test-123",
-    "rm -rf dist",
-    'git commit -m "guard against rm -rf / and git reset --hard"',
-    'echo "git push --force && DROP DATABASE prod"',
-    "dd if=/dev/zero of=/dev/null bs=1M count=1",
-  ];
+    for (const cmd of shouldAsk) {
+      const res = runHook("hooks/pre-tool.mjs", {
+        cwd: repoDir,
+        artifactDirectoryPath: artifactDir,
+        toolCall: { name: "run_command", args: { CommandLine: cmd } },
+      });
+      assert.equal(res.decision, "ask", `Expected 'ask' for: ${cmd}`);
+      assert.match(res.reason, /destructive-command guard/);
+      assert.doesNotMatch(res.reason, /\(dcg\)/i);
+    }
 
-  for (const cmd of shouldAllow) {
-    const res = runHook("hooks/pre-tool.mjs", {
-      cwd: ROOT,
-      toolCall: { name: "run_command", args: { CommandLine: cmd } },
-    });
-    assert.equal(res.decision, "allow", `Expected 'allow' for: ${cmd}`);
+    const shouldAllow = [
+      "git push --force-with-lease origin feat/branch",
+      "git push origin main",
+      "git clean -nfd",
+      "git restore --staged .",
+      "git checkout main",
+      "git checkout -b feat/new",
+      "git branch -d merged-branch",
+      "rm -rf /tmp/nogravity-test-123",
+      "rm -rf dist",
+      'git commit -m "guard against rm -rf / and git reset --hard"',
+      'echo "git push --force && DROP DATABASE prod"',
+      "dd if=/dev/zero of=/dev/null bs=1M count=1",
+    ];
+
+    for (const cmd of shouldAllow) {
+      const res = runHook("hooks/pre-tool.mjs", {
+        cwd: repoDir,
+        artifactDirectoryPath: artifactDir,
+        toolCall: { name: "run_command", args: { CommandLine: cmd } },
+      });
+      assert.equal(res.decision, "allow", `Expected 'allow' for: ${cmd}`);
+    }
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(artifactDir, { recursive: true, force: true });
   }
 });
 
@@ -386,7 +429,7 @@ test("stop-verify prefers ./check.ps1 when only check.ps1 exists", () => {
 test("dual-protocol support works for Claude Code and Codex payloads (PreToolUse, PostToolUse, Stop)", () => {
   const repoDir = makeTempDir("nogravity-claude-");
   const sessionId = `claude-sess-${Date.now()}`;
-  const statePath = path.join(os.tmpdir(), "nogravity-hooks", `${sessionId}.json`);
+  const statePath = getStateFile({ session_id: sessionId });
   const fakeAwsKey = "AKIA" + "IOSFODNN7EXAMPLE";
 
   try {
@@ -914,7 +957,7 @@ test("auto-learning: supports .agents/rules/project.md targets and proactive wri
 test("auto-learning: dual-protocol Claude Code and Codex Stop returns block on reflection and respects stop_hook_active", () => {
   const repoDir = makeTempDir("nogravity-learn-claude-");
   const sessionId = `claude-learn-${Date.now()}`;
-  const statePath = path.join(os.tmpdir(), "nogravity-hooks", `${sessionId}.json`);
+  const statePath = getStateFile({ session_id: sessionId });
   try {
     fs.mkdirSync(path.join(repoDir, ".agents", "rules"), { recursive: true });
     fs.writeFileSync(path.join(repoDir, ".agents", "rules", "local.md"), "---\ntrigger: model_decision\ndescription: local\n---\n");
@@ -1090,5 +1133,299 @@ test("auto-learning graduation: names check script when present and hints /gradu
   } finally {
     fs.rmSync(repoDir, { recursive: true, force: true });
     fs.rmSync(artifactDir, { recursive: true, force: true });
+  }
+});
+
+test("hook lifecycle regressions: Delete File patches, interrupted runs, Turn-2 Q&A, recovery matching, shell learning, and opt-in cross-client targets", () => {
+  const repoDir = makeTempDir("nogravity-reg-");
+  const artifactDir = makeTempDir("nogravity-reg-art-");
+  const claudeRepo = makeTempDir("nogravity-reg-claude-");
+  const bareAgentsRepo = makeTempDir("nogravity-reg-bare-");
+  const uninitRepo = makeTempDir("nogravity-reg-uninit-");
+  const claudeSid = `claude-reg-${Date.now()}`;
+  const bareSid = `bare-reg-${Date.now()}`;
+  const claudeStatePath = getStateFile({ session_id: claudeSid });
+  const bareStatePath = getStateFile({ session_id: bareSid });
+
+  try {
+    fs.mkdirSync(path.join(repoDir, ".agents", "rules"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, ".agents", "rules", "local.md"), "# Local\n");
+
+    // 1. apply_patch *** Delete File: marks deleted code file dirty, and failed/interrupted/error-flagged runs never clear it
+    runHook("hooks/post-tool.mjs", {
+      session_id: claudeSid,
+      cwd: claudeRepo,
+      hook_event_name: "PostToolUse",
+      tool_name: "apply_patch",
+      tool_input: { patch: "*** Begin Patch\n*** Delete File: src/app.ts\n*** End Patch" },
+      tool_response: { is_error: false },
+    });
+    for (const errorPayload of [
+      { tool_response: { stdout: "", stderr: "", interrupted: true } },
+      { tool_response: { is_error: true } },
+    ]) {
+      runHook("hooks/post-tool.mjs", {
+        session_id: claudeSid,
+        cwd: claudeRepo,
+        hook_event_name: "PostToolUse",
+        tool_name: "Bash",
+        tool_input: { command: "npm test" },
+        ...errorPayload,
+      });
+    }
+    const stopAfterInterrupted = runHook("hooks/stop-verify.mjs", {
+      session_id: claudeSid,
+      cwd: claudeRepo,
+      hook_event_name: "Stop",
+      stop_hook_active: false,
+    });
+    assert.equal(stopAfterInterrupted.decision, "block");
+    assert.match(stopAfterInterrupted.reason, /src\/app\.ts/);
+
+    // Antigravity/camelCase response error shapes also never clear dirty state
+    const convErrShapes = "conv-err-shapes";
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convErrShapes,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "edit_file", args: { Path: path.join(repoDir, "src", "err.js") } },
+    });
+    for (const errShape of [{ toolResponse: { exitCode: 1 } }, { toolResult: { isError: true } }]) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convErrShapes,
+        cwd: repoDir,
+        artifactDirectoryPath: artifactDir,
+        toolCall: { name: "run_command", args: { CommandLine: "npm test" } },
+        ...errShape,
+      });
+    }
+    const stopAfterCamelErr = runHook("hooks/stop-verify.mjs", {
+      conversationId: convErrShapes,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopAfterCamelErr.decision, "continue");
+    assert.match(stopAfterCamelErr.reason, /src\/err\.js/);
+
+    // 2. Unverified dirtyFiles nag does NOT persist onto Turn 2 pure Q&A (even with probes), but re-nudges on new edits
+    const convTurn = "conv-turn-qa";
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convTurn,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "edit_file", args: { Path: path.join(repoDir, "src", "main.js") } },
+    });
+    const t1Nudge = runHook("hooks/stop-verify.mjs", {
+      conversationId: convTurn,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(t1Nudge.decision, "continue");
+
+    const t1Ack = runHook("hooks/stop-verify.mjs", {
+      conversationId: convTurn,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: true,
+    });
+    assert.equal(t1Ack.decision, "allow");
+
+    // Turn 2 pure Q&A (with read-only probe) must not re-block
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convTurn,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "git status" } },
+    });
+    const t2Qa = runHook("hooks/stop-verify.mjs", {
+      conversationId: convTurn,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(t2Qa.decision, "allow");
+
+    // Turn 3 new edit re-triggers verification guard
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convTurn,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "edit_file", args: { Path: path.join(repoDir, "src", "main.js") } },
+    });
+    const t3NewEdit = runHook("hooks/stop-verify.mjs", {
+      conversationId: convTurn,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(t3NewEdit.decision, "continue");
+
+    // 3. Unrelated passing command (mkdir) after 2 failures must NOT mark recoveredAfterFailure
+    const convRec = "conv-rec-strict";
+    for (let i = 0; i < 2; i++) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convRec,
+        cwd: repoDir,
+        artifactDirectoryPath: artifactDir,
+        error: "exit status 1",
+        toolCall: { name: "run_command", args: { CommandLine: "npm run build" } },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convRec,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "mkdir -p tmp" } },
+    });
+    const stopAfterMkdir = runHook("hooks/stop-verify.mjs", {
+      conversationId: convRec,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopAfterMkdir.decision, "allow");
+
+    // 4. Shell redirect write to .agents/rules/local.md suppresses redundant auto-learning nudge
+    const convShellLearn = "conv-shell-learn";
+    for (let i = 0; i < 2; i++) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convShellLearn,
+        cwd: repoDir,
+        artifactDirectoryPath: artifactDir,
+        error: "exit status 1",
+        toolCall: { name: "run_command", args: { CommandLine: "npm test" } },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convShellLearn,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "npm test" } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convShellLearn,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: {
+        name: "run_command",
+        args: { CommandLine: "printf '- [2026-12-20] a -> b -> c\\n' >> .agents/rules/local.md" },
+      },
+    });
+    const stopAfterShellLearn = runHook("hooks/stop-verify.mjs", {
+      conversationId: convShellLearn,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopAfterShellLearn.decision, "allow");
+
+    // 5. Cross-client opt-in learning targets: CLAUDE.md with Lessons heading nudges, bare upstream AGENTS.md stays silent
+    fs.writeFileSync(path.join(claudeRepo, "CLAUDE.md"), "# Project\n## Lessons already paid for\n");
+    runHook("hooks/post-tool.mjs", {
+      session_id: claudeSid,
+      cwd: claudeRepo,
+      hook_event_name: "PostToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "npm test" },
+      tool_response: { exit_code: 1 },
+    });
+    runHook("hooks/post-tool.mjs", {
+      session_id: claudeSid,
+      cwd: claudeRepo,
+      hook_event_name: "PostToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "npm test" },
+      tool_response: { exit_code: 0 },
+    });
+    const stopClaudeLearn = runHook("hooks/stop-verify.mjs", {
+      session_id: claudeSid,
+      cwd: claudeRepo,
+      hook_event_name: "Stop",
+      stop_hook_active: false,
+    });
+    assert.equal(stopClaudeLearn.decision, "block");
+    assert.match(stopClaudeLearn.reason, /CLAUDE\.md/);
+
+    fs.mkdirSync(path.join(bareAgentsRepo, ".agents", "skills"), { recursive: true });
+    fs.writeFileSync(path.join(bareAgentsRepo, "AGENTS.md"), "# Upstream Repo\nUse npm test.\n");
+    for (let i = 0; i < 2; i++) {
+      runHook("hooks/post-tool.mjs", {
+        session_id: bareSid,
+        cwd: bareAgentsRepo,
+        hook_event_name: "PostToolUse",
+        tool_name: "Bash",
+        tool_input: { command: "npm test" },
+        tool_response: { exit_code: 1 },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      session_id: bareSid,
+      cwd: bareAgentsRepo,
+      hook_event_name: "PostToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "npm test" },
+      tool_response: { exit_code: 0 },
+    });
+    const stopBareAgents = runHook("hooks/stop-verify.mjs", {
+      session_id: bareSid,
+      cwd: bareAgentsRepo,
+      hook_event_name: "Stop",
+      stop_hook_active: false,
+    });
+    assert.deepEqual(stopBareAgents, {});
+
+    // 6. Uninitialized repo clears recovery state on Stop so initializing later never fires stale nudges
+    const convUninit = "conv-uninit-reset";
+    for (let i = 0; i < 2; i++) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convUninit,
+        cwd: uninitRepo,
+        artifactDirectoryPath: artifactDir,
+        error: "exit status 1",
+        toolCall: { name: "run_command", args: { CommandLine: "npm test" } },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convUninit,
+      cwd: uninitRepo,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "npm test" } },
+    });
+    const stopUninit1 = runHook("hooks/stop-verify.mjs", {
+      conversationId: convUninit,
+      cwd: uninitRepo,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopUninit1.decision, "allow");
+
+    fs.mkdirSync(path.join(uninitRepo, ".agents", "rules"), { recursive: true });
+    fs.writeFileSync(path.join(uninitRepo, ".agents", "rules", "local.md"), "# Local\n");
+    const stopUninit2 = runHook("hooks/stop-verify.mjs", {
+      conversationId: convUninit,
+      cwd: uninitRepo,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopUninit2.decision, "allow");
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(artifactDir, { recursive: true, force: true });
+    fs.rmSync(claudeRepo, { recursive: true, force: true });
+    fs.rmSync(bareAgentsRepo, { recursive: true, force: true });
+    fs.rmSync(uninitRepo, { recursive: true, force: true });
+    fs.rmSync(claudeStatePath, { force: true });
+    fs.rmSync(bareStatePath, { force: true });
   }
 });

@@ -14,30 +14,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Validate, test, package, and release
+  meta:
+    name: Validate release tag
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      is_tag_push: ${{ steps.meta.outputs.is_tag_push }}
 
     env:
       IS_TAG_PUSH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
       REF_NAME: ${{ github.ref_name }}
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
       - name: Validate tag format
         id: meta
         run: |
           set -euo pipefail
           if [ "$IS_TAG_PUSH" = "true" ]; then
             TAG="$REF_NAME"
-            if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-              echo "::error::Invalid SemVer tag: $TAG (expected vMAJOR.MINOR.PATCH[-prerelease])"
+            # Disallow SemVer '+build' metadata: GitHub Releases rewrites '+' to '.' in uploaded asset filenames, breaking SHA256SUMS.
+            if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Invalid SemVer tag: $TAG (expected vMAJOR.MINOR.PATCH[-prerelease], no +build metadata)"
               exit 1
             fi
             PRERELEASE="false"
@@ -50,242 +48,33 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "is_tag_push=$IS_TAG_PUSH" >> "$GITHUB_OUTPUT"
 
-      - name: Validate rules, skills, plugin, installers, hooks, adapters, and 4-way sync
-        env:
-          TAG: ${{ steps.meta.outputs.tag }}
-        run: |
-          bash -n install.sh
-          test -x install.sh || { echo "::error::install.sh must be executable"; exit 1; }
-          node --test tests/*.test.mjs
-          python3 - <<'PY'
-          import glob, json, os, pathlib, re, sys
+  validate:
+    name: Validate & test
+    needs: meta
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ needs.meta.outputs.is_tag_push == 'true' && needs.meta.outputs.tag || '' }}
 
-          RULE_BYTE_CAP = 24000
-          ALLOWED_PLUGIN_KEYS = {
-              "name",
-              "displayName",
-              "version",
-              "description",
-              "logo",
-              "suggestedPrompts",
-              "author",
-              "homepage",
-              "repository",
-              "disabled",
-          }
-          CORE_RULES = ("handover.md", "skills-policy.md", "verification.md")
-          CORE_SKILLS = ("graduate-gotchas", "init-agent-setup")
-          errors = []
+  release:
+    name: Package and publish release
+    needs: [meta, validate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
-          lf_paths = (
-              [
-                  "install.sh",
-                  "install.ps1",
-                  ".gitattributes",
-                  "plugin.json",
-                  "hooks.json",
-                  "assets/logo.svg",
-                  "README.md",
-                  "ANTIGRAVITY-INIT-SETUP.md",
-                  "adapters/README.md",
-                  "adapters/AGENTS.core.md",
-                  "adapters/claude-code/settings.hooks.json",
-                  "adapters/codex/hooks.json",
-              ]
-              + sorted(glob.glob("hooks/*.mjs"))
-              + sorted(glob.glob("tests/*.mjs"))
-              + sorted(glob.glob("rules/*.md"))
-              + sorted(glob.glob("skills/*/SKILL.md"))
-              + sorted(glob.glob("config/rules/*.md"))
-              + sorted(glob.glob("config/skills/*/SKILL.md"))
-          )
-          for rel in lf_paths:
-              p = pathlib.Path(rel)
-              if not p.is_file():
-                  errors.append(f"Missing expected file: {rel}")
-                  continue
-              if b"\r\n" in p.read_bytes():
-                  errors.append(f"{rel}: contains CRLF line endings")
-
-          # Windows PowerShell 5.1 parses BOM-less UTF-8 as Windows-1252; keep install.ps1 pure 7-bit ASCII.
-          ps1_raw = pathlib.Path("install.ps1").read_bytes()
-          if any(b > 127 for b in ps1_raw):
-              errors.append("install.ps1: contains non-ASCII bytes (breaks PowerShell 5.1 without BOM)")
-
-          # Validate plugin.json
-          try:
-              plugin = json.loads(pathlib.Path("plugin.json").read_text(encoding="utf-8"))
-              unknown = set(plugin.keys()) - ALLOWED_PLUGIN_KEYS
-              if unknown:
-                  errors.append(f"plugin.json: unknown top-level keys: {sorted(unknown)}")
-              if not plugin.get("name"):
-                  errors.append("plugin.json: missing 'name'")
-              logo = plugin.get("logo")
-              if logo and not pathlib.Path(logo).is_file():
-                  errors.append(f"plugin.json: logo path not found: {logo}")
-              is_tag_push = os.environ.get("IS_TAG_PUSH") == "true"
-              tag = os.environ.get("TAG", "")
-              if is_tag_push and tag.startswith("v"):
-                  expected_ver = tag[1:]
-                  if plugin.get("version") != expected_ver:
-                      errors.append(
-                          f"plugin.json: version '{plugin.get('version')}' does not match tag '{tag}' (expected '{expected_ver}')"
-                      )
-          except Exception as exc:
-              errors.append(f"plugin.json: invalid JSON ({exc})")
-
-          # Validate hooks.json and referenced scripts
-          try:
-              hooks = json.loads(pathlib.Path("hooks.json").read_text(encoding="utf-8"))
-              if not isinstance(hooks, dict) or not hooks:
-                  errors.append("hooks.json: must be a non-empty JSON object")
-              else:
-                  for hook_name, spec in hooks.items():
-                      for evt in ("PreToolUse", "PostToolUse"):
-                          for group in spec.get(evt, []):
-                              for h in group.get("hooks", []):
-                                  cmd = h.get("command", "")
-                                  m = re.match(r"^node\s+(\S+)", cmd)
-                                  if m and not pathlib.Path(m.group(1)).is_file():
-                                      errors.append(f"hooks.json ({hook_name}.{evt}): missing script {m.group(1)}")
-                      for evt in ("SessionStart", "PreInvocation", "PostInvocation", "Stop"):
-                          for h in spec.get(evt, []):
-                              cmd = h.get("command", "")
-                              m = re.match(r"^node\s+(\S+)", cmd)
-                              if m and not pathlib.Path(m.group(1)).is_file():
-                                  errors.append(f"hooks.json ({hook_name}.{evt}): missing script {m.group(1)}")
-          except Exception as exc:
-              errors.append(f"hooks.json: invalid JSON ({exc})")
-
-          rules = sorted(glob.glob("config/rules/*.md"))
-          if not rules:
-              errors.append("No rule files found under config/rules/*.md")
-
-          total_rule_bytes = 0
-          for path in rules:
-              raw = open(path, "rb").read()
-              size = len(raw)
-              total_rule_bytes += size
-              if size >= RULE_BYTE_CAP:
-                  errors.append(f"{path}: {size} bytes exceeds {RULE_BYTE_CAP}-byte cap")
-              text = raw.decode("utf-8")
-              m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
-              if not m:
-                  errors.append(f"{path}: missing YAML frontmatter")
-                  continue
-              fm = m.group(1)
-              for key in ("trigger", "description"):
-                  if not re.search(rf"^{key}:\s*\S+", fm, re.M):
-                      errors.append(f"{path}: frontmatter missing '{key}'")
-
-          skills = sorted(glob.glob("config/skills/*/SKILL.md"))
-          if not skills:
-              errors.append("No skill files found under config/skills/*/SKILL.md")
-
-          for path in skills:
-              text = pathlib.Path(path).read_text(encoding="utf-8")
-              m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
-              if not m:
-                  errors.append(f"{path}: missing YAML frontmatter")
-                  continue
-              fm = m.group(1)
-              for key in ("name", "description"):
-                  if not re.search(rf"^{key}:\s*\S+", fm, re.M):
-                      errors.append(f"{path}: frontmatter missing '{key}'")
-              name_match = re.search(r"^name:\s*(\S+)", fm, re.M)
-              dir_name = os.path.basename(os.path.dirname(path))
-              if name_match and name_match.group(1) != dir_name:
-                  errors.append(f"{path}: frontmatter name '{name_match.group(1)}' != directory '{dir_name}'")
-
-          # Verify plugin rules/ and skills/ match config/ exactly (no git symlinks -> Windows-safe).
-          plugin_rules = sorted(os.path.basename(p) for p in glob.glob("rules/*.md"))
-          if plugin_rules != sorted(CORE_RULES):
-              errors.append(f"rules/: expected core rules {sorted(CORE_RULES)}, got {plugin_rules}")
-          for name in CORE_RULES:
-              if pathlib.Path("rules", name).read_bytes() != pathlib.Path("config/rules", name).read_bytes():
-                  errors.append(f"rules/{name} drifted from config/rules/{name}")
-          plugin_skills = sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob("skills/*/SKILL.md"))
-          if plugin_skills != sorted(CORE_SKILLS):
-              errors.append(f"skills/: expected core skills {sorted(CORE_SKILLS)}, got {plugin_skills}")
-          for name in CORE_SKILLS:
-              if pathlib.Path("skills", name, "SKILL.md").read_bytes() != pathlib.Path("config/skills", name, "SKILL.md").read_bytes():
-                  errors.append(f"skills/{name}/SKILL.md drifted from config/skills/{name}/SKILL.md")
-
-          # Validate cross-client adapter hook templates
-          for adapter_path in ("adapters/claude-code/settings.hooks.json", "adapters/codex/hooks.json"):
-              try:
-                  adata = json.loads(pathlib.Path(adapter_path).read_text(encoding="utf-8"))
-                  ahooks = adata.get("hooks")
-                  if not isinstance(ahooks, dict) or not ahooks:
-                      errors.append(f"{adapter_path}: missing non-empty 'hooks' object")
-                  else:
-                      for evt in ("PreToolUse", "PostToolUse", "Stop"):
-                          groups = ahooks.get(evt, [])
-                          if not groups:
-                              errors.append(f"{adapter_path}: missing '{evt}' hook definition")
-                          for group in groups:
-                              for h in group.get("hooks", []):
-                                  cmd = h.get("command", "")
-                                  m = re.match(r"^node\s+<NOGRAVITY_DIR>/(\S+)", cmd)
-                                  if not m:
-                                      errors.append(f"{adapter_path} ({evt}): expected 'node <NOGRAVITY_DIR>/...' command, got '{cmd}'")
-                                  elif not pathlib.Path(m.group(1)).is_file():
-                                      errors.append(f"{adapter_path} ({evt}): missing script {m.group(1)}")
-              except Exception as exc:
-                  errors.append(f"{adapter_path}: invalid JSON ({exc})")
-
-          # Verify adapters/AGENTS.core.md matches frontmatter-stripped core rules exactly.
-          core_bodies = []
-          for name in CORE_RULES:
-              raw_text = pathlib.Path("rules", name).read_text(encoding="utf-8")
-              stripped = re.sub(r"^---\n.*?\n---\n+", "", raw_text, count=1, flags=re.S).strip()
-              core_bodies.append(stripped)
-          expected_agents_core = (
-              "<!-- Generated from rules/{handover,skills-policy,verification}.md — edit those source rules instead. -->\n\n"
-              + "\n\n---\n\n".join(core_bodies)
-              + "\n"
-          )
-          actual_agents_core = pathlib.Path("adapters/AGENTS.core.md").read_text(encoding="utf-8")
-          if actual_agents_core != expected_agents_core:
-              errors.append("adapters/AGENTS.core.md drifted from rules/{handover,skills-policy,verification}.md")
-
-          # Verify ANTIGRAVITY-INIT-SETUP.md Section 6 matches config/ both ways.
-          doc_path = pathlib.Path("ANTIGRAVITY-INIT-SETUP.md")
-          doc_text = doc_path.read_text(encoding="utf-8")
-          blocks = re.findall(
-              r"^### 6\.\d+ `~/\.gemini/config/([^`]+)`[^\n]*\n\n````markdown\n(.*?)\n````",
-              doc_text,
-              re.M | re.S,
-          )
-          embedded = {rel: body.rstrip("\n") for rel, body in blocks}
-          expected = {
-              os.path.relpath(p, "config").replace(os.sep, "/")
-              for p in (rules + skills)
-          }
-          for rel in sorted(expected - set(embedded)):
-              errors.append(f"{doc_path}: missing Section 6 block for config/{rel}")
-          for rel in sorted(set(embedded) - expected):
-              errors.append(f"{doc_path}: Section 6 block '{rel}' has no matching file under config/")
-          for rel in sorted(expected & set(embedded)):
-              src_body = pathlib.Path("config", rel).read_text(encoding="utf-8").rstrip("\n")
-              if embedded[rel] != src_body:
-                  errors.append(f"{doc_path}: Section 6 block '{rel}' drifted from config/{rel}")
-
-          print(
-              f"Checked {len(rules)} config rules ({total_rule_bytes} bytes total), "
-              f"{len(plugin_rules)} plugin rules, {len(skills)} skills, "
-              f"plugin.json + hooks.json, 2 adapter hook configs + AGENTS.core.md, and {len(embedded)} monolith blocks."
-          )
-          if errors:
-              for err in errors:
-                  print(f"::error::{err}", file=sys.stderr)
-              sys.exit(1)
-          PY
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Build release archives and checksums
         env:
-          TAG: ${{ steps.meta.outputs.tag }}
+          TAG: ${{ needs.meta.outputs.tag }}
         run: |
           set -euo pipefail
           STAGE_NAME="nogravity-${TAG}"
@@ -305,16 +94,17 @@ jobs:
           tar -C "$STAGE_PARENT" -czf "dist/${STAGE_NAME}.tar.gz" "$STAGE_NAME"
           (cd "$STAGE_PARENT" && zip -qr "$GITHUB_WORKSPACE/dist/${STAGE_NAME}.zip" "$STAGE_NAME")
           (cd dist && sha256sum "${STAGE_NAME}.tar.gz" "${STAGE_NAME}.zip" > SHA256SUMS)
+          (cd dist && sha256sum -c SHA256SUMS)
 
           ls -lh dist/
           cat dist/SHA256SUMS
 
       - name: Create or update GitHub Release
-        if: env.IS_TAG_PUSH == 'true'
+        if: needs.meta.outputs.is_tag_push == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
         run: |
           set -euo pipefail
           ASSETS=(

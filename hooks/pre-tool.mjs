@@ -2,10 +2,13 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  GIT_VALUE_FLAGS,
   SHELL_TOOLS,
+  SUBSHELL_CMDS,
   WRITE_TOOLS,
   checkExternalDcg,
   checkExternalGitleaks,
+  cmdBasename,
   computeCodeWorktreeSnapshot,
   detectDestructiveCommand,
   detectProtectedPathWrite,
@@ -25,28 +28,22 @@ import {
   readState,
   readStdinJson,
   resolveRealPathIfExists,
+  stripLeadingWrappers,
   writeJson,
   writeState,
 } from "./lib.mjs";
 
-const GIT_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
-const WRAPPER_CMDS = new Set([
-  "sudo",
-  "doas",
-  "env",
-  "command",
-  "builtin",
-  "nohup",
-  "time",
-  "timeout",
-  "nice",
-  "ionice",
-  "stdbuf",
-  "setsid",
-  "exec",
-  "strace",
-  "ltrace",
-  "busybox",
+const COMMIT_LONG_VALUE_FLAGS = new Set([
+  "--message",
+  "--file",
+  "--author",
+  "--date",
+  "--template",
+  "--trailer",
+  "--fixup",
+  "--squash",
+  "--reedit-message",
+  "--reuse-message",
 ]);
 
 function emitPreTool(protocol, decision, reason) {
@@ -73,15 +70,26 @@ function emitPreTool(protocol, decision, reason) {
   }
 }
 
+// Shared wall-clock budget keeping chained subprocesses strictly below hooks.json's 5s timeout.
+const HOOK_DEADLINE_MS = Date.now() + 3600;
+
+function subprocessBudgetMs(capMs) {
+  const remaining = HOOK_DEADLINE_MS - Date.now();
+  if (remaining < 200) return 0;
+  return Math.min(capMs, remaining);
+}
+
 function parseSkillsStatus(cwd) {
   if (!cwd) return [];
+  const timeoutMs = subprocessBudgetMs(1200);
+  if (timeoutMs <= 0) return [];
   const skillsDir = path.join(cwd, ".agents", "skills");
   if (!fs.existsSync(skillsDir)) return [];
   try {
     const out = execFileSync("git", ["status", "--porcelain", "--", ".agents/skills"], {
       cwd,
       encoding: "utf8",
-      timeout: 2000,
+      timeout: timeoutMs,
       stdio: ["ignore", "pipe", "ignore"],
     });
     return out
@@ -98,46 +106,47 @@ function parseSkillsStatus(cwd) {
   }
 }
 
-function unwrapSegment(tokens) {
-  let idx = 0;
-  while (idx < tokens.length) {
-    const tok = tokens[idx];
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) {
-      idx++;
-      continue;
-    }
-    const base = normalizePath(tok).toLowerCase().split("/").pop().replace(/\.(?:exe|cmd|bat|ps1)$/, "");
-    if (!WRAPPER_CMDS.has(base)) break;
-    idx++;
-    while (idx < tokens.length && tokens[idx].startsWith("-")) {
-      const flag = tokens[idx++];
-      if (flag === "--") break;
-      if ((base === "sudo" || base === "env" || base === "doas" || base === "nice") && ["-u", "-g", "-C", "-n", "-S"].includes(flag) && idx < tokens.length) {
-        idx++;
-      }
-    }
-    if (base === "timeout" && idx < tokens.length && /^\d+(?:\.\d+)?[smhd]?$/i.test(tokens[idx])) {
-      idx++;
-    }
-  }
-  return tokens.slice(idx);
+function normalizeGitPathspec(p) {
+  return normalizePath(p)
+    .toLowerCase()
+    .replace(/^(?::\([^)]*\)|:\/|\.\/)+/, "");
 }
 
 function checkGitSkillsSegment(rawTokens, cwd) {
-  const seg = unwrapSegment(rawTokens);
+  const seg = stripLeadingWrappers(rawTokens);
   if (seg.length < 2) return null;
 
-  let head = seg[0];
-  if (head.includes("\\") && !/^[a-zA-Z]:\\/.test(head) && !/\.(?:exe|cmd|bat|ps1)$/i.test(head)) {
-    head = head.replace(/\\/g, "");
-  }
-  const base = normalizePath(head).toLowerCase().split("/").pop().replace(/\.exe$/, "");
-  if (base !== "git") return null;
+  if (cmdBasename(seg[0]) !== "git") return null;
 
   const args = seg.slice(1);
+  let effectiveCwd = cwd;
   let i = 0;
   while (i < args.length) {
     const tok = args[i];
+    if (tok === "-C" && i + 1 < args.length) {
+      effectiveCwd = effectiveCwd ? path.resolve(effectiveCwd, args[i + 1]) : path.resolve(args[i + 1]);
+      i += 2;
+      continue;
+    }
+    if (tok.startsWith("-C") && tok.length > 2) {
+      const dir = tok.slice(2);
+      effectiveCwd = effectiveCwd ? path.resolve(effectiveCwd, dir) : path.resolve(dir);
+      i++;
+      continue;
+    }
+    if (tok === "--work-tree" && i + 1 < args.length) {
+      effectiveCwd = effectiveCwd ? path.resolve(effectiveCwd, args[i + 1]) : path.resolve(args[i + 1]);
+      i += 2;
+      continue;
+    }
+    if (tok.startsWith("--work-tree=")) {
+      const dir = tok.slice("--work-tree=".length);
+      if (dir) {
+        effectiveCwd = effectiveCwd ? path.resolve(effectiveCwd, dir) : path.resolve(dir);
+      }
+      i++;
+      continue;
+    }
     if (GIT_VALUE_FLAGS.has(tok)) {
       i += 2;
       continue;
@@ -157,6 +166,7 @@ function checkGitSkillsSegment(rawTokens, cwd) {
   if (!isGitAdd && !isGitCommit) return null;
 
   const nonFlags = [];
+  const activeFlags = [];
   let afterDoubleDash = false;
   for (let j = 0; j < rest.length; j++) {
     const tok = rest[j];
@@ -165,8 +175,13 @@ function checkGitSkillsSegment(rawTokens, cwd) {
       continue;
     }
     if (!afterDoubleDash && tok.startsWith("-")) {
-      // Skip value for commit message/file flags so commit messages don't trigger path matches
-      if (isGitCommit && ["-m", "--message", "-F", "--file", "-C", "-c", "--author", "--date"].includes(tok)) {
+      activeFlags.push(tok);
+      // Skip value for commit message/file/template flags (including bundled short flags like `-sm`)
+      // so commit messages never trigger path matches or flag checks.
+      if (
+        isGitCommit &&
+        (COMMIT_LONG_VALUE_FLAGS.has(tok) || (/^-[a-zA-Z]*[mFCct]$/.test(tok) && !tok.startsWith("--")))
+      ) {
         j++;
       }
       continue;
@@ -176,7 +191,7 @@ function checkGitSkillsSegment(rawTokens, cwd) {
 
   // Explicit targeting of .agents/skills (excluding .gitkeep-only staging)
   const targetsSkills = nonFlags.some((p) => {
-    const lower = p.toLowerCase().replace(/^\.\//, "");
+    const lower = normalizeGitPathspec(p);
     if (lower === ".agents/skills/.gitkeep") return false;
     return lower === ".agents/skills" || lower.startsWith(".agents/skills/") || lower.includes("/.agents/skills/");
   });
@@ -184,8 +199,14 @@ function checkGitSkillsSegment(rawTokens, cwd) {
     return "nogravity skills-policy guard: this git command targets .agents/skills/. Review newly created or updated project skills before staging or committing.";
   }
 
-  if (isGitAdd && nonFlags.some((p) => /^\.?\/?\.agents\/?$/i.test(p))) {
-    const entries = parseSkillsStatus(cwd);
+  if (
+    isGitAdd &&
+    nonFlags.some((p) => {
+      const lower = normalizeGitPathspec(p);
+      return /^\.agents\/?$/i.test(lower) || /^\.agents\/[^/]*[*?[]/i.test(lower);
+    })
+  ) {
+    const entries = parseSkillsStatus(effectiveCwd);
     if (entries.length > 0) {
       return "nogravity skills-policy guard: staging .agents/ includes unreviewed changes under .agents/skills/. Review project skills before staging or committing.";
     }
@@ -193,7 +214,7 @@ function checkGitSkillsSegment(rawTokens, cwd) {
 
   const isBroadAdd =
     isGitAdd &&
-    (rest.some(
+    (activeFlags.some(
       (t) =>
         t === "-A" ||
         t === "--all" ||
@@ -201,14 +222,14 @@ function checkGitSkillsSegment(rawTokens, cwd) {
         t === "--update" ||
         (/^-[a-zA-Z]+$/.test(t) && (t.includes("A") || t.includes("u")))
     ) ||
-      nonFlags.some((p) => [".", "./", "*", "./*", ":", ":/", "./."].includes(p)));
+      nonFlags.some((p) => [".", "./", "*", "./*", ".*", "./.*", "**", "./**", ":", ":/", "./."].includes(p)));
 
   const isCommitAll =
     isGitCommit &&
-    rest.some((t) => t === "--all" || (/^-[a-zA-Z]+$/.test(t) && !t.startsWith("--") && t.includes("a")));
+    activeFlags.some((t) => t === "--all" || (/^-[a-zA-Z]+$/.test(t) && !t.startsWith("--") && t.includes("a")));
 
   if (isBroadAdd || isCommitAll || isGitCommit) {
-    const entries = parseSkillsStatus(cwd);
+    const entries = parseSkillsStatus(effectiveCwd);
     if (entries.length === 0) return null;
 
     if (isBroadAdd || isCommitAll) {
@@ -234,13 +255,13 @@ function checkGitSkillsGuard(command, cwd, depth = 0) {
 
     // Also inspect subshell -c / eval payloads
     if (depth < 3) {
-      const seg = unwrapSegment(segObj.tokens);
+      const seg = stripLeadingWrappers(segObj.tokens);
       if (seg.length >= 2) {
-        const b = normalizePath(seg[0]).toLowerCase().split("/").pop().replace(/\.exe$/, "");
-        if (["sh", "bash", "zsh", "dash", "ksh", "powershell", "pwsh", "cmd"].includes(b)) {
+        const b = cmdBasename(seg[0]);
+        if (SUBSHELL_CMDS.has(b)) {
           for (let i = 1; i < seg.length - 1; i++) {
             const f = seg[i].toLowerCase();
-            if (f === "-c" || f === "/c" || f === "-command" || /^-[a-z]+c$/.test(f)) {
+            if (f === "-c" || f === "/c" || f === "-command" || f === "-cmd" || /^-[a-z]+c$/.test(f)) {
               const innerCmd =
                 b === "cmd" || b === "powershell" || b === "pwsh"
                   ? seg.slice(i + 1).join(" ")
@@ -250,6 +271,9 @@ function checkGitSkillsGuard(command, cwd, depth = 0) {
               break;
             }
           }
+        } else if (b === "eval") {
+          const inner = checkGitSkillsGuard(seg.slice(1).join(" "), cwd, depth + 1);
+          if (inner) return inner;
         }
       }
     }
@@ -312,7 +336,7 @@ if (WRITE_TOOLS.has(toolName)) {
       }
     }
 
-    const gitleaksHit = checkExternalGitleaks(texts, cwd);
+    const gitleaksHit = checkExternalGitleaks(texts, cwd, subprocessBudgetMs(1500));
     if (gitleaksHit) {
       emitPreTool(
         protocol,
@@ -346,7 +370,7 @@ if (SHELL_TOOLS.has(toolName)) {
     return real ? isMemoryOrRuleFile(real) : false;
   });
   if (memoryRedirect) {
-    const gitleaksHit = checkExternalGitleaks([command], cwd);
+    const gitleaksHit = checkExternalGitleaks([command], cwd, subprocessBudgetMs(1500));
     if (gitleaksHit) {
       const base = normalizePath(memoryRedirect).split("/").pop() || memoryRedirect;
       emitPreTool(
@@ -358,13 +382,21 @@ if (SHELL_TOOLS.has(toolName)) {
     }
   }
 
-  // 2. Shell redirections targeting protected config/credential paths
+  // 2. Shell redirections targeting protected config/credential paths (prioritize deny over ask)
+  let shellProtectedAsk = null;
   for (const target of redirectTargets) {
     const prot = detectProtectedPathWrite(target, cwd);
-    if (prot) {
-      emitPreTool(protocol, prot.decision, prot.reason);
+    if (prot && prot.decision === "deny") {
+      emitPreTool(protocol, "deny", prot.reason);
       process.exit(0);
     }
+    if (prot && prot.decision === "ask" && !shellProtectedAsk) {
+      shellProtectedAsk = prot.reason;
+    }
+  }
+  if (shellProtectedAsk) {
+    emitPreTool(protocol, "ask", shellProtectedAsk);
+    process.exit(0);
   }
 
   // 3. Layer 1 built-in destructive & capability guard
@@ -379,7 +411,7 @@ if (SHELL_TOOLS.has(toolName)) {
   }
 
   // 4. Layer 2 optional dcg external booster (safe PATH lookup, fail-open to Layer 1)
-  const dcgHit = checkExternalDcg(command, cwd);
+  const dcgHit = checkExternalDcg(command, cwd, subprocessBudgetMs(1200));
   if (dcgHit) {
     emitPreTool(
       protocol,
@@ -397,13 +429,8 @@ if (SHELL_TOOLS.has(toolName)) {
   }
 
   // Record pre-command git worktree baseline so PostToolUse detects shell-based code edits (e.g. sed -i).
-  if (
-    cwd &&
-    (payload.conversationId || payload.session_id) &&
-    !isIgnorableProbeCommand(command) &&
-    !isVerificationCommand(command)
-  ) {
-    const snap = computeCodeWorktreeSnapshot(cwd, payload.artifactDirectoryPath);
+  if (cwd && !isIgnorableProbeCommand(command) && !isVerificationCommand(command)) {
+    const snap = computeCodeWorktreeSnapshot(cwd, payload.artifactDirectoryPath, subprocessBudgetMs(1000));
     if (snap !== null) {
       const stateFile = getStateFile(payload);
       const state = readState(stateFile);

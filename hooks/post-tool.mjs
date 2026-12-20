@@ -5,7 +5,9 @@ import {
   computeCodeWorktreeSnapshot,
   diffWorktreeSnapshots,
   extractCommand,
+  extractCommandExecutables,
   extractEventContext,
+  extractRedirectTargets,
   extractWritePaths,
   getStateFile,
   isIgnorableProbeCommand,
@@ -15,7 +17,9 @@ import {
   normalizePath,
   readState,
   readStdinJson,
+  resolveRealPathIfExists,
   summarizeCommand,
+  worktreeSnapshotsEqual,
   writeJson,
   writeState,
 } from "./lib.mjs";
@@ -36,13 +40,17 @@ if (!hadError && WRITE_TOOLS.has(toolName)) {
 
   if (verifiable.length > 0 || wroteLearning) {
     const state = readState(stateFile);
-    for (const targetPath of verifiable) {
-      const rel = cwd
-        ? normalizePath(path.relative(path.resolve(cwd), path.resolve(cwd, targetPath)))
-        : normalizePath(targetPath);
-      if (!state.dirtyFiles.includes(rel)) {
-        state.dirtyFiles.push(rel);
+    if (verifiable.length > 0) {
+      for (const targetPath of verifiable) {
+        const rel = cwd
+          ? normalizePath(path.relative(path.resolve(cwd), path.resolve(cwd, targetPath)))
+          : normalizePath(targetPath);
+        if (!state.dirtyFiles.includes(rel)) {
+          state.dirtyFiles.push(rel);
+        }
       }
+      state.verifyRevision = (state.verifyRevision || 0) + 1;
+      state.verifyNudgedKey = "";
     }
     if (wroteLearning) {
       state.learnedThisCycle = true;
@@ -50,6 +58,7 @@ if (!hadError && WRITE_TOOLS.has(toolName)) {
       state.failureCount = 0;
       state.failedAfterEdit = false;
       state.failedCommands = [];
+      state.failedExecutables = [];
       state.reflectionNudged = false;
     }
     state.updatedAt = Date.now();
@@ -62,10 +71,15 @@ if (SHELL_TOOLS.has(toolName)) {
   const isProbe = isIgnorableProbeCommand(command);
   const isVerify = isVerificationCommand(command);
 
-  let state = null;
-  const ensureState = () => {
-    if (!state) state = readState(stateFile);
-    return state;
+  let cachedState = null;
+  let dirtyState = false;
+  const peekState = () => {
+    if (!cachedState) cachedState = readState(stateFile);
+    return cachedState;
+  };
+  const mutateState = () => {
+    dirtyState = true;
+    return peekState();
   };
 
   // Detect code edits made via shell commands (e.g. sed -i, python -c, cat > file, git apply)
@@ -73,20 +87,26 @@ if (SHELL_TOOLS.has(toolName)) {
   if (cwd && !isProbe && !isVerify) {
     const afterSnap = computeCodeWorktreeSnapshot(cwd, payload.artifactDirectoryPath);
     if (afterSnap !== null) {
-      const current = readState(stateFile);
+      const current = peekState();
       if (current.worktreeFiles !== null) {
         const changed = diffWorktreeSnapshots(current.worktreeFiles, afterSnap);
         if (changed.length > 0) {
-          const s = ensureState();
+          const s = mutateState();
           for (const rel of changed) {
             if (!s.dirtyFiles.includes(rel)) {
               s.dirtyFiles.push(rel);
             }
           }
+          s.verifyRevision = (s.verifyRevision || 0) + 1;
+          s.verifyNudgedKey = "";
+          s.worktreeFiles = afterSnap;
+        } else if (!worktreeSnapshotsEqual(current.worktreeFiles, afterSnap)) {
+          // Refresh baseline on reverts/deletions even when no new dirty file appeared.
+          const s = mutateState();
           s.worktreeFiles = afterSnap;
         }
       } else {
-        const s = ensureState();
+        const s = mutateState();
         s.worktreeFiles = afterSnap;
       }
     }
@@ -94,22 +114,30 @@ if (SHELL_TOOLS.has(toolName)) {
 
   if (hadError) {
     if (!isProbe) {
-      const s = ensureState();
+      const s = mutateState();
       s.failureCount = (s.failureCount || 0) + 1;
       if (s.dirtyFiles.length > 0) {
         s.failedAfterEdit = true;
+        s.verifyRevision = (s.verifyRevision || 0) + 1;
+        s.verifyNudgedKey = "";
       }
       const summary = summarizeCommand(command);
       if (summary && !s.failedCommands.includes(summary) && s.failedCommands.length < 5) {
         s.failedCommands.push(summary);
+      }
+      for (const exe of extractCommandExecutables(command)) {
+        if (!s.failedExecutables.includes(exe) && s.failedExecutables.length < 10) {
+          s.failedExecutables.push(exe);
+        }
       }
       s.recoveredAfterFailure = false;
       s.learnedThisCycle = false;
       s.reflectionNudged = false;
     }
   } else if (isVerify) {
-    const s = ensureState();
+    const s = mutateState();
     s.dirtyFiles = [];
+    s.verifyNudgedKey = "";
     if (cwd) {
       const snap = computeCodeWorktreeSnapshot(cwd, payload.artifactDirectoryPath);
       if (snap !== null) s.worktreeFiles = snap;
@@ -118,16 +146,41 @@ if (SHELL_TOOLS.has(toolName)) {
       s.recoveredAfterFailure = true;
     }
   } else if (!isProbe) {
-    const current = state || readState(stateFile);
-    if (!current.learnedThisCycle && current.failureCount >= 2) {
-      const s = ensureState();
-      s.recoveredAfterFailure = true;
+    const wroteLearningViaShell = extractRedirectTargets(command).some((t) => {
+      if (isLearningTargetFile(t, cwd)) return true;
+      const real = resolveRealPathIfExists(t, cwd);
+      return real ? isLearningTargetFile(real, cwd) : false;
+    });
+    if (wroteLearningViaShell) {
+      const s = mutateState();
+      s.learnedThisCycle = true;
+      s.recoveredAfterFailure = false;
+      s.failureCount = 0;
+      s.failedAfterEdit = false;
+      s.failedCommands = [];
+      s.failedExecutables = [];
+      s.reflectionNudged = false;
+    } else {
+      const current = peekState();
+      if (current.dirtyFiles.length > 0) {
+        const s = mutateState();
+        s.verifyRevision = (s.verifyRevision || 0) + 1;
+        s.verifyNudgedKey = "";
+      }
+      if (!current.learnedThisCycle && current.failureCount >= 2) {
+        const exes = extractCommandExecutables(command);
+        const failedExes = Array.isArray(current.failedExecutables) ? current.failedExecutables : [];
+        if (exes.some((e) => failedExes.includes(e))) {
+          const s = mutateState();
+          s.recoveredAfterFailure = true;
+        }
+      }
     }
   }
 
-  if (state) {
-    state.updatedAt = Date.now();
-    writeState(stateFile, state);
+  if (dirtyState && cachedState) {
+    cachedState.updatedAt = Date.now();
+    writeState(stateFile, cachedState);
   }
 }
 

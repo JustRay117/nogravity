@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Optional release tag (vMAJOR.MINOR.PATCH[-prerelease]) to verify against plugin.json"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate-linux:
+    name: Linux (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["18", "20", "22"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Check shell installer syntax and executable bit
+        run: |
+          bash -n install.sh
+          test -x install.sh || { echo "::error::install.sh must be executable"; exit 1; }
+
+      - name: Validate manifests, rules, skills, installers, hooks, adapters, and 4-way sync
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$TAG" ]; then
+            node scripts/validate.mjs --tag "$TAG"
+          else
+            node scripts/validate.mjs
+          fi
+
+      - name: Run test suite
+        run: node --test
+
+  validate-windows:
+    name: Windows (PowerShell + Node 22)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Check install.ps1 syntax (Windows PowerShell 5.1 AST)
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path "install.ps1").Path,
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors -and $errors.Count -gt 0) {
+            foreach ($e in $errors) {
+              Write-Error $e.Message
+            }
+            exit 1
+          }
+          Write-Host "Windows PowerShell 5.1 AST parse OK ($($PSVersionTable.PSVersion))"
+
+      - name: Check install.ps1 syntax (PowerShell 7 AST)
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path "install.ps1").Path,
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors -and $errors.Count -gt 0) {
+            foreach ($e in $errors) {
+              Write-Error $e.Message
+            }
+            exit 1
+          }
+          Write-Host "PowerShell 7 AST parse OK ($($PSVersionTable.PSVersion))"
+
+      - name: Validate manifests, rules, skills, installers, hooks, adapters, and 4-way sync
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ($env:TAG) {
+            node scripts/validate.mjs --tag $env:TAG
+          } else {
+            node scripts/validate.mjs
+          }
+
+      - name: Run test suite (hooks, guardrails, validator, and install.ps1 smoke tests)
+        shell: pwsh
+        run: node --test

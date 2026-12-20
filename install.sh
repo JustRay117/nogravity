@@ -4,7 +4,7 @@ set -euo pipefail
 # Non-destructive installer for nogravity (Linux / macOS / WSL).
 # Core rules are installed by default; optional rules require explicit flags.
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TARGET_DIR="${HOME}/.gemini/config"
 PLUGIN_MODE=0
 WITH_GRAPHIFY=0
@@ -51,8 +51,8 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1 ;;
     --force) FORCE=1 ;;
     --target)
-      if [ $# -lt 2 ] || [ -z "$2" ]; then
-        echo "Error: --target requires a directory path" >&2
+      if [ $# -lt 2 ] || [ -z "$2" ] || [[ "$2" == -* ]]; then
+        echo "Error: --target requires a directory path (cannot start with '-')" >&2
         exit 1
       fi
       TARGET_DIR="$2"
@@ -86,6 +86,64 @@ PLUGIN_FILES=(
   "hooks/stop-verify.mjs"
 )
 
+ALL_LOOSE_FILES=(
+  "rules/handover.md"
+  "rules/skills-policy.md"
+  "rules/verification.md"
+  "rules/graphify.md"
+  "rules/git-commands.md"
+  "skills/init-agent-setup/SKILL.md"
+  "skills/graduate-gotchas/SKILL.md"
+)
+
+# Resolve a symlink's target to a canonical physical path when its target exists,
+# falling back to the raw readlink value (safe for dangling symlinks).
+resolve_link_target() {
+  local link_path="$1"
+  local raw
+  raw="$(readlink "$link_path")"
+  if [ -d "$link_path" ]; then
+    (cd "$link_path" 2>/dev/null && pwd -P) || printf '%s\n' "$raw"
+  elif [ -e "$link_path" ]; then
+    local dir base
+    dir="$(dirname "$raw")"
+    base="$(basename "$raw")"
+    if [[ "$raw" != /* ]]; then
+      dir="$(dirname "$link_path")/${dir}"
+    fi
+    local phys_dir
+    phys_dir="$(cd "$dir" 2>/dev/null && pwd -P)" || { printf '%s\n' "$raw"; return; }
+    printf '%s/%s\n' "$phys_dir" "$base"
+  else
+    printf '%s\n' "$raw"
+  fi
+}
+
+link_matches_path() {
+  local link_path="$1"
+  local expected="$2"
+  local raw resolved
+  raw="$(readlink "$link_path")"
+  if [ "$raw" = "$expected" ]; then
+    return 0
+  fi
+  resolved="$(resolve_link_target "$link_path")"
+  [ "$resolved" = "$expected" ]
+}
+
+has_remaining_nogravity_files() {
+  local p
+  if [ -e "${TARGET_DIR}/plugins/nogravity" ] || [ -L "${TARGET_DIR}/plugins/nogravity" ]; then
+    return 0
+  fi
+  for p in "${ALL_LOOSE_FILES[@]}"; do
+    if [ -e "${TARGET_DIR}/${p}" ] || [ -L "${TARGET_DIR}/${p}" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
   PLUGIN_DST="${TARGET_DIR}/plugins/nogravity"
   removed=0
@@ -95,7 +153,7 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
   if [ ! -e "$PLUGIN_DST" ] && [ ! -L "$PLUGIN_DST" ]; then
     absent=1
   elif [ -L "$PLUGIN_DST" ]; then
-    if [ "$(readlink "$PLUGIN_DST")" = "$SCRIPT_DIR" ] || [ "$FORCE" -eq 1 ]; then
+    if link_matches_path "$PLUGIN_DST" "$SCRIPT_DIR" || [ "$FORCE" -eq 1 ]; then
       if [ "$DRY_RUN" -eq 1 ]; then
         echo "DRY-RUN  REMOVE $PLUGIN_DST"
       else
@@ -116,7 +174,7 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
         continue
       fi
       safe_to_remove=0
-      if [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then
+      if [ -L "$dst" ] && link_matches_path "$dst" "$src"; then
         safe_to_remove=1
       elif [ -f "$dst" ] && [ ! -L "$dst" ] && [ -f "$src" ] && cmp -s "$src" "$dst"; then
         safe_to_remove=1
@@ -142,6 +200,61 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
     fi
   fi
 
+  # Also remove requested optional loose rules (e.g., --plugin --with-git-commands --uninstall)
+  OPT_LOOSE=()
+  if [ "$WITH_GRAPHIFY" -eq 1 ]; then
+    OPT_LOOSE+=("rules/graphify.md")
+  fi
+  if [ "$WITH_GIT_COMMANDS" -eq 1 ]; then
+    OPT_LOOSE+=("rules/git-commands.md")
+  fi
+  for rel in "${OPT_LOOSE[@]}"; do
+    src="${SCRIPT_DIR}/config/${rel}"
+    dst="${TARGET_DIR}/${rel}"
+    if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
+      absent=$((absent + 1))
+      continue
+    fi
+    safe_to_remove=0
+    if [ -L "$dst" ] && link_matches_path "$dst" "$src"; then
+      safe_to_remove=1
+    elif [ -f "$dst" ] && [ ! -L "$dst" ] && [ -f "$src" ] && cmp -s "$src" "$dst"; then
+      safe_to_remove=1
+    fi
+    if [ "$safe_to_remove" -eq 0 ] && [ "$FORCE" -eq 0 ]; then
+      echo "SKIP     $rel (modified or not installed from this checkout; use --force to remove)"
+      skipped=$((skipped + 1))
+      continue
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+      echo "DRY-RUN  REMOVE $dst"
+    else
+      rm -f "$dst"
+      echo "REMOVE   $dst"
+    fi
+    removed=$((removed + 1))
+  done
+
+  if [ "$skipped" -eq 0 ] && [ -f "${TARGET_DIR}/.nogravity-version" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+      other_loose=0
+      for p in "${ALL_LOOSE_FILES[@]}"; do
+        if [ "$p" = "rules/graphify.md" ] && [ "$WITH_GRAPHIFY" -eq 1 ]; then continue; fi
+        if [ "$p" = "rules/git-commands.md" ] && [ "$WITH_GIT_COMMANDS" -eq 1 ]; then continue; fi
+        if [ -e "${TARGET_DIR}/${p}" ] || [ -L "${TARGET_DIR}/${p}" ]; then
+          other_loose=1
+          break
+        fi
+      done
+      if [ "$other_loose" -eq 0 ]; then
+        echo "DRY-RUN  REMOVE ${TARGET_DIR}/.nogravity-version"
+      fi
+    elif ! has_remaining_nogravity_files; then
+      rm -f "${TARGET_DIR}/.nogravity-version"
+      echo "REMOVE   ${TARGET_DIR}/.nogravity-version"
+    fi
+  fi
+
   echo
   mode="plugin uninstall"
   [ "$DRY_RUN" -eq 1 ] && mode="plugin uninstall, dry-run"
@@ -149,24 +262,24 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
   if [ "$skipped" -gt 0 ]; then
     echo "Review skipped files before re-running with --force."
   fi
+  rem_opt=()
+  for opt in "rules/graphify.md" "rules/git-commands.md"; do
+    if [ -e "${TARGET_DIR}/${opt}" ] || [ -L "${TARGET_DIR}/${opt}" ]; then
+      rem_opt+=("$opt")
+    fi
+  done
+  if [ "${#rem_opt[@]}" -gt 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+    echo "Note: optional loose rule(s) remain under ${TARGET_DIR} (${rem_opt[*]}). Pass --with-graphify / --with-git-commands / --all to remove them too."
+  fi
   exit 0
 fi
 
 if [ "$UNINSTALL" -eq 1 ]; then
-  ALL_FILES=(
-    "rules/handover.md"
-    "rules/skills-policy.md"
-    "rules/verification.md"
-    "rules/graphify.md"
-    "rules/git-commands.md"
-    "skills/init-agent-setup/SKILL.md"
-    "skills/graduate-gotchas/SKILL.md"
-  )
   removed=0
   skipped=0
   absent=0
 
-  for rel in "${ALL_FILES[@]}"; do
+  for rel in "${ALL_LOOSE_FILES[@]}"; do
     src="${SCRIPT_DIR}/config/${rel}"
     dst="${TARGET_DIR}/${rel}"
 
@@ -176,7 +289,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
     fi
 
     safe_to_remove=0
-    if [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then
+    if [ -L "$dst" ] && link_matches_path "$dst" "$src"; then
       safe_to_remove=1
     elif [ -f "$dst" ] && [ ! -L "$dst" ] && [ -f "$src" ] && cmp -s "$src" "$dst"; then
       safe_to_remove=1
@@ -200,7 +313,13 @@ if [ "$UNINSTALL" -eq 1 ]; then
   if [ "$DRY_RUN" -eq 0 ]; then
     rmdir "${TARGET_DIR}/skills/init-agent-setup" 2>/dev/null || true
     rmdir "${TARGET_DIR}/skills/graduate-gotchas" 2>/dev/null || true
-    if [ "$skipped" -eq 0 ] && [ -f "${TARGET_DIR}/.nogravity-version" ]; then
+  fi
+  if [ "$skipped" -eq 0 ] && [ -f "${TARGET_DIR}/.nogravity-version" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+      if [ ! -e "${TARGET_DIR}/plugins/nogravity" ] && [ ! -L "${TARGET_DIR}/plugins/nogravity" ]; then
+        echo "DRY-RUN  REMOVE ${TARGET_DIR}/.nogravity-version"
+      fi
+    elif ! has_remaining_nogravity_files; then
       rm -f "${TARGET_DIR}/.nogravity-version"
       echo "REMOVE   ${TARGET_DIR}/.nogravity-version"
     fi
@@ -242,7 +361,7 @@ overwritten=0
 if [ "$PLUGIN_MODE" -eq 1 ]; then
   PLUGIN_DST="${TARGET_DIR}/plugins/nogravity"
   if [ "$USE_SYMLINK" -eq 1 ]; then
-    if [ -L "$PLUGIN_DST" ] && [ "$(readlink "$PLUGIN_DST")" = "$SCRIPT_DIR" ]; then
+    if [ -L "$PLUGIN_DST" ] && link_matches_path "$PLUGIN_DST" "$SCRIPT_DIR"; then
       echo "OK       plugins/nogravity (already linked)"
       unchanged=$((unchanged + 1))
     elif [ -e "$PLUGIN_DST" ] || [ -L "$PLUGIN_DST" ]; then
@@ -271,39 +390,65 @@ if [ "$PLUGIN_MODE" -eq 1 ]; then
       installed=$((installed + 1))
     fi
   else
-    for rel in "${PLUGIN_FILES[@]}"; do
-      src="${SCRIPT_DIR}/${rel}"
-      dst="${PLUGIN_DST}/${rel}"
-      if [ ! -f "$src" ]; then
-        echo "Error: missing plugin file: $src" >&2
-        exit 1
-      fi
-      if [ -e "$dst" ] || [ -L "$dst" ]; then
-        if [ -f "$dst" ] && [ ! -L "$dst" ] && cmp -s "$src" "$dst"; then
-          echo "OK       plugins/nogravity/$rel (already up to date)"
-          unchanged=$((unchanged + 1))
-          continue
-        fi
-        if [ "$FORCE" -eq 0 ]; then
-          echo "SKIP     plugins/nogravity/$rel (exists and differs; re-run with --force to replace)"
-          skipped=$((skipped + 1))
-          continue
-        fi
-        action="REPLACE"
-        overwritten=$((overwritten + 1))
+    skip_plugin_copy=0
+    replacing_plugin_entry=0
+    if [ -L "$PLUGIN_DST" ] || { [ -e "$PLUGIN_DST" ] && [ ! -d "$PLUGIN_DST" ]; }; then
+      if [ "$FORCE" -eq 0 ]; then
+        echo "SKIP     plugins/nogravity (exists as symlink/non-directory; re-run with --force to replace with copied files)"
+        skipped=$((skipped + 1))
+        skip_plugin_copy=1
       else
-        action="COPY"
-        installed=$((installed + 1))
+        replacing_plugin_entry=1
+        if [ "$DRY_RUN" -eq 1 ]; then
+          echo "DRY-RUN  UNLINK $PLUGIN_DST"
+        else
+          rm -f "$PLUGIN_DST"
+          echo "UNLINK   $PLUGIN_DST"
+        fi
       fi
-      if [ "$DRY_RUN" -eq 1 ]; then
-        echo "DRY-RUN  $action plugins/nogravity/$rel -> $dst"
-        continue
-      fi
-      mkdir -p "$(dirname "$dst")"
-      rm -f "$dst"
-      cp "$src" "$dst"
-      echo "$action  plugins/nogravity/$rel -> $dst"
-    done
+    fi
+
+    if [ "$skip_plugin_copy" -eq 0 ]; then
+      for rel in "${PLUGIN_FILES[@]}"; do
+        src="${SCRIPT_DIR}/${rel}"
+        dst="${PLUGIN_DST}/${rel}"
+        if [ ! -f "$src" ]; then
+          echo "Error: missing plugin file: $src" >&2
+          exit 1
+        fi
+        if [ "$replacing_plugin_entry" -eq 1 ] && [ "$DRY_RUN" -eq 1 ]; then
+          action="COPY"
+          installed=$((installed + 1))
+          echo "DRY-RUN  $action plugins/nogravity/$rel -> $dst"
+          continue
+        fi
+        if [ -e "$dst" ] || [ -L "$dst" ]; then
+          if [ -f "$dst" ] && [ ! -L "$dst" ] && cmp -s "$src" "$dst"; then
+            echo "OK       plugins/nogravity/$rel (already up to date)"
+            unchanged=$((unchanged + 1))
+            continue
+          fi
+          if [ "$FORCE" -eq 0 ]; then
+            echo "SKIP     plugins/nogravity/$rel (exists and differs; re-run with --force to replace)"
+            skipped=$((skipped + 1))
+            continue
+          fi
+          action="REPLACE"
+          overwritten=$((overwritten + 1))
+        else
+          action="COPY"
+          installed=$((installed + 1))
+        fi
+        if [ "$DRY_RUN" -eq 1 ]; then
+          echo "DRY-RUN  $action plugins/nogravity/$rel -> $dst"
+          continue
+        fi
+        mkdir -p "$(dirname "$dst")"
+        rm -f "$dst"
+        cp "$src" "$dst"
+        echo "$action  plugins/nogravity/$rel -> $dst"
+      done
+    fi
   fi
 fi
 
@@ -318,7 +463,7 @@ for rel in "${FILES[@]}"; do
 
   # Check whether destination already exists (file or symlink, including dangling).
   if [ -e "$dst" ] || [ -L "$dst" ]; then
-    if [ "$USE_SYMLINK" -eq 1 ] && [ -L "$dst" ] && [ "$(readlink "$dst")" = "$src" ]; then
+    if [ "$USE_SYMLINK" -eq 1 ] && [ -L "$dst" ] && link_matches_path "$dst" "$src"; then
       echo "OK       $rel (already linked)"
       unchanged=$((unchanged + 1))
       continue

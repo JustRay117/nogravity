@@ -1,6 +1,6 @@
 # nogravity
 
-**Weightless agent harness for Google Antigravity** (with thin adapters for **Claude Code, OpenAI Codex CLI, OpenCode, and Cursor**) — native plugin (`plugin.json`), deterministic lifecycle hooks (`hooks.json`), rolling handovers, repo-scoped auto-learning & gotcha graduation, evidence-first rules, and read-only verification in **~8.0 KB core** (~10.3 KB with both optional rules), across **Linux, macOS, WSL, and native Windows**.
+**Weightless agent harness for Google Antigravity** (with thin adapters for **Claude Code, OpenAI Codex CLI, OpenCode, and Cursor**) — native plugin (`plugin.json`), deterministic lifecycle hooks (`hooks.json`), rolling handovers, repo-scoped auto-learning & gotcha graduation, evidence-first rules, and read-only verification in **~8.6 KB core** (~11.1 KB with both optional rules), across **Linux, macOS, WSL, and native Windows**.
 
 Run `/init-agent-setup` in any new or uninitialized repository to scaffold project memory, session handovers, private local topology & solved gotchas, repeatable skills, and a non-destructive `check.sh` / `check.ps1`—without bloating your context window, overwriting existing files, or polluting shared repos.
 
@@ -11,7 +11,7 @@ Run `/init-agent-setup` in any new or uninitialized repository to scaffold proje
 Heavy agent harnesses often chew through context windows with huge rule catalogs or multiply quota burn by imposing mandatory planning/TDD loops and subagent swarms on every task. **`nogravity`** takes the opposite approach—a **composable, zero-ceremony base layer** pairing minimal always-on rules with fail-open deterministic hooks:
 
 - **Native Antigravity plugin + cross-platform & cross-client:** Ships with `plugin.json`, `hooks.json`, `install.sh` (POSIX), `install.ps1` (Windows PowerShell 5.1 / 7+), `.gitattributes` (LF enforcement), and thin `adapters/` for Claude Code, Codex CLI, OpenCode, and Cursor.
-- **Weightless always-on footprint:** The 3 core rules total **~8.0 KB (~2.0k–2.2k tokens)**; adding both optional rules brings it to **~10.3 KB (~2.6k–2.9k tokens)**—roughly 10–14% of Antigravity's 20,000-token `always_on` budget, sitting cleanly in prompt cache after turn 1.
+- **Weightless always-on footprint:** The 3 core rules total **~8.6 KB (~2.1k–2.4k tokens)**; adding both optional rules brings it to **~11.1 KB (~2.8k–3.1k tokens)**—roughly 11–15% of Antigravity's 20,000-token `always_on` budget, sitting cleanly in prompt cache after turn 1.
 - **Deterministic guardrails & auto-learning (`hooks.json`):** Zero-dependency Node.js `.mjs` hooks enforce high-value invariants in code at **0 prompt tokens**—blocking raw secrets in memory/rules, asking before destructive shell/git commands or staging `.agents/skills/`, nudging once on `Stop` if code was edited without verification, and triggering a 1-shot repo-scoped reflection nudge after verified recovery from non-trivial command failures (preferring deterministic check graduation over prose bloat, and suggesting `/graduate-gotchas` when prose gotchas accumulate).
 - **Zero opt-in leaks:** Global rules stay silent in untouched or third-party repositories (even upstream repos that ship `.agents/`). They never auto-create `HANDOVER.md` or `.agents/skills/` unless a repo is initialized for this workflow (or you explicitly ask).
 - **Evidence-first & verified before claiming "done":** `verification.md` requires inspecting files/symbols/root causes before asserting or editing (asking instead of assuming when ambiguous) and observing fresh command output *after* the final edit—catching stale passes, treating all-`SKIP` runs as unverified, forbidding raw passing log dumps, skipping pure prose edits, and stating explicitly whenever something could not be verified.
@@ -25,11 +25,11 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 
 | Layer | Size | Est. Tokens | When It Loads |
 | --- | ---: | ---: | --- |
-| Core `always_on` rules (3 files) | ~8.0 KB | ~2.0k–2.2k | Every session (prompt-cached after turn 1) |
-| Optional loose rules (`graphify.md` + `git-commands.md`) | ~2.3 KB | ~0.6k–0.7k | Only if installed (~10.3 KB total w/ core) |
+| Core `always_on` rules (3 files) | ~8.6 KB | ~2.1k–2.4k | Every session (prompt-cached after turn 1) |
+| Optional loose rules (`graphify.md` + `git-commands.md`) | ~2.5 KB | ~0.6k–0.7k | Only if installed (~11.1 KB total w/ core) |
 | Deterministic hooks (`hooks.json` + `hooks/*.mjs`) | 0 tokens | 0 | Runs out-of-band on matching tool/stop events (fails open if `node` absent) |
-| `init-agent-setup/SKILL.md` | ~13.1 KB | ~3.3k–3.6k | Only when running `/init-agent-setup` |
-| `graduate-gotchas/SKILL.md` | ~5.4 KB | ~1.3k–1.5k | Only when running `/graduate-gotchas` (0 always-on tokens) |
+| `init-agent-setup/SKILL.md` | ~14.6 KB | ~3.6k–4.0k | Only when running `/init-agent-setup` |
+| `graduate-gotchas/SKILL.md` | ~6.2 KB | ~1.5k–1.7k | Only when running `/graduate-gotchas` (0 always-on tokens) |
 | `.agents/rules/local.md` (`model_decision`) | ≤15 KB cap | On demand | Only when local paths, topology, or solved gotchas are needed (rotates to `.agents/local-history.md`) |
 | `GEMINI.md` + `HANDOVER.md` (<150 lines) | Varies | ~0.8k–2.0k | Only in initialized repositories |
 | `ANTIGRAVITY-INIT-SETUP.md` & `adapters/` | ~45 KB / ~14 KB | 0 | Reference backup & cross-client adapters (not loaded by Antigravity) |
@@ -42,7 +42,7 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 
 | Harness Category | Examples | Typical Startup / Loop Overhead | Runtime Hooks | Shared / 3rd-Party Repo Etiquette | Best Fit & Composability |
 | --- | --- | --- | --- | --- | --- |
-| **Weightless Base Layer** | **`nogravity`** | **~8.0 KB (~2.0k tok)** static; 0 forced subagents | 3 zero-dep Node hooks (`PreToolUse`, `PostToolUse`, `Stop`) | Silent in uninitialized/3rd-party repos; worktree-safe `info/exclude` local mode | Everyday daily driver on any repo; composes cleanly with `/plan`, `/teamwork`, OpenSpec, or selective Superpowers skills |
+| **Weightless Base Layer** | **`nogravity`** | **~8.6 KB (~2.2k tok)** static; 0 forced subagents | 3 zero-dep Node hooks (`PreToolUse`, `PostToolUse`, `Stop`) | Silent in uninitialized/3rd-party repos; worktree-safe `info/exclude` local mode | Everyday daily driver on any repo; composes cleanly with `/plan`, `/teamwork`, OpenSpec, or selective Superpowers skills |
 | **Process / TDD Frameworks** | `obra/superpowers` | Low–medium idle; medium–high per active playbook | Mostly `SessionStart` prompt bootstrap | Global skills; plans can add ceremony on small edits | Complex greenfield work where mandatory brainstorm → TDD → review is desired |
 | **Maximalist Toolkits** | `everything-claude-code` (ECC) | 15k–100k+ startup tokens when unpruned (70+ agents, 300+ skills) | Broad multi-event hooks + `AgentShield` | Requires manual pruning & repo config | Teams wanting a massive pre-built specialist catalog and willing to curate it |
 | **Subagent / Agile Orchestrators** | `get-shit-done` (`gsd-core`), `BMAD-METHOD`, `oh-my-opencode` | High cumulative token burn across subagent rehydration & personas | Git hooks / phase gates / background swarm loops | Expects dedicated repo trees (`.planning/`, agile artifacts) | Long autonomous multi-phase builds where token spend and repo trees are acceptable |
@@ -63,7 +63,8 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 ```text
 .
 ├── .github/workflows/
-│   └── release.yml                  # Validates rules/skills/plugin/hooks/adapters, 4-way sync, publishes Releases
+│   ├── ci.yml                       # Runs Linux (Node 18/20/22) & Windows (PS 5.1/7 + Node 22) validation & tests
+│   └── release.yml                  # Reuses ci.yml, packages archives/SHA256SUMS, publishes GitHub Releases
 ├── .gitattributes                   # Enforces LF line endings on Windows/macOS/Linux clones
 ├── plugin.json                      # Native Antigravity plugin manifest (validated via agy plugin validate)
 ├── hooks.json                       # Deterministic PreToolUse / PostToolUse / Stop lifecycle hooks
@@ -92,19 +93,23 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 │       └── hooks.json               # Drop-in hooks config for ~/.codex/hooks.json
 ├── config/                          # Classic 1.x loose-file layout (backwards compatible)
 │   ├── rules/
-│   │   ├── handover.md              # Core: session handover + auto-learning & graduation (~3.5 KB)
-│   │   ├── skills-policy.md         # Core: anti-bloat policy for project skills (~1.9 KB)
-│   │   ├── verification.md          # Core: evidence before claims + fresh verification (~2.6 KB)
-│   │   ├── graphify.md              # Optional: global code-graph navigation fallback (~1.0 KB)
-│   │   └── git-commands.md          # Optional: BypassSandbox rule for RO .git/ sandboxes (~1.3 KB)
+│   │   ├── handover.md              # Core: session handover + auto-learning & graduation (~3.7 KB)
+│   │   ├── skills-policy.md         # Core: anti-bloat policy for project skills (~2.0 KB)
+│   │   ├── verification.md          # Core: evidence before claims + fresh verification (~2.9 KB)
+│   │   ├── graphify.md              # Optional: global code-graph navigation fallback (~1.1 KB)
+│   │   └── git-commands.md          # Optional: BypassSandbox rule for RO .git/ sandboxes (~1.4 KB)
 │   └── skills/
 │       ├── graduate-gotchas/
 │       │   └── SKILL.md
 │       └── init-agent-setup/
 │           └── SKILL.md
+├── scripts/
+│   └── validate.mjs                 # Shared zero-dep Node validator (LF/ASCII, manifests, installer parity, 4-way sync)
 ├── tests/
 │   ├── hooks.test.mjs               # Node built-in hook test suite (Antigravity + Claude Code/Codex protocols)
-│   └── guardrails-redteam.test.mjs  # 4-layer adversarial evasion matrix, benign FP corpus, git state & bridge tests
+│   ├── guardrails-redteam.test.mjs  # 4-layer adversarial evasion matrix, benign FP corpus, git state & bridge tests
+│   ├── installer.test.mjs           # Installer regression suite (POSIX install.sh + Windows install.ps1 smoke tests)
+│   └── validate.test.mjs            # Regression tests for scripts/validate.mjs failure modes
 ├── install.sh                       # Non-destructive Unix/WSL installer (--plugin, --symlink, --uninstall)
 ├── install.ps1                      # Non-destructive Windows PowerShell 5.1/7+ installer (-Plugin, -Uninstall)
 ├── ANTIGRAVITY-INIT-SETUP.md        # Single-file reference & copy-paste backup (drift-checked in CI)
@@ -120,7 +125,7 @@ Pin installs to a release tag (e.g., `v1.3.1`) so future changes on `main` don't
 
 ### Option 1: Native Antigravity Plugin (Recommended — Linux, macOS, WSL, Windows)
 
-Installs the universal core rules, `/init-agent-setup` skill, and deterministic `hooks.json` as a single toggleable plugin under `plugins/nogravity/` (manageable from Antigravity's **Customizations / Plugins** UI or `agy plugin`).
+Installs the universal core rules, `/init-agent-setup` and `/graduate-gotchas` skills, and deterministic `hooks.json` as a single toggleable plugin under `plugins/nogravity/` (manageable from Antigravity's **Customizations / Plugins** UI or `agy plugin`).
 
 **Via Antigravity CLI (`agy`):**
 
@@ -177,7 +182,7 @@ agy plugin uninstall nogravity
 .\install.ps1 -Plugin -Uninstall
 ```
 
-### Option 2: Classic Loose-File Install (1.x compatible, rules + skill without hooks)
+### Option 2: Classic Loose-File Install (1.x compatible, rules + skills without hooks)
 
 Linux / macOS / WSL:
 
@@ -237,7 +242,7 @@ When installed as a plugin (or wired through `adapters/`), `nogravity` runs thre
 | Event | Matcher | What it enforces |
 | --- | --- | --- |
 | `PreToolUse` | File write/edit tools & shell commands (`run_command` / `Bash`) | **Secret guard (`deny`):** blocks writes (including symlink aliases and shell `>`/`>>`/`tee` redirects) containing canonical credential patterns (PEM/encrypted private keys, AWS `AKIA`/`ASIA`, GitHub, Google `AIza`, `sk-`, Stripe `rk_live_`/`whsec_`, SendGrid, npm/PyPI, Slack, JWTs, credential-bearing DB/cache URLs, `Authorization: Bearer`, and high-entropy sensitive key assignments—plus copying `.env`/`~/.ssh`/`~/.aws`—while ignoring safe doc/env placeholders) to `HANDOVER.md`, `GEMINI.md`, `CLAUDE.md`, `AGENTS.md`, `.agents/`, `.claude/`, `.codex/`, or `.cursor/rules/`. Optionally delegates to `gitleaks stdin` when installed on `PATH`.<br>**Protected-path guard (`deny` / `ask`):** blocks writes/redirects to `~/.gemini/config/config.json` (`deny`) and prompts before modifying `~/.gemini/config/plugins/nogravity/`, `~/.ssh/`, `~/.aws/`, `~/.gnupg/`, or `.git/hooks/` (`ask`).<br>**Destructive & capability guard (`ask`):** recursively parses subshells `(...)`/`{...}`, `$(...)`, backticks, `&`, wrappers (`sudo`/`doas`/`env`/`timeout`/`nice`/`xargs`/`eval`), backslash-escaped commands, and `sh -ec`/`cmd /c`/`pwsh -Command` to prompt before destructive `git` (`push --force`/`--mirror`, `reset --hard`, `clean -f`, `checkout .`, `switch -f`, `restore .`, `branch -D`, `stash clear`, `filter-branch`), broad/traversal `rm` / `Remove-Item` / `rd /s`, `find -delete`/`-exec`, broad `chmod`/`chown`/`rsync --delete`, inline `shutil.rmtree`/`fs.rmSync`, RCE pipes (`curl \| bash`, `iwr \| iex`, `bash <(curl ...)`), credential-exfil patterns (`.env`/`~/.ssh`/`~/.aws` + egress), infra/container/DB destruction (`terraform destroy`, `kubectl delete --all`, `docker system prune --volumes`, `DROP`/`TRUNCATE`/unscoped `DELETE FROM`, `FLUSHALL`), and fails-ask on malformed JSON payloads. Optionally delegates to `dcg` when installed on `PATH`.<br>**Skills review gate (`ask`):** prompts whenever `git add` / `git stage` / `git commit` (including `./`, `*`, `:/`, or wrapped/subshell forms) stages or commits non-`.gitkeep` files under `.agents/skills/`. |
-| `PostToolUse` | File write/edit tools & shell commands | Tracks edited code/config files per conversation/session—including shell-based code edits (`sed -i`, `python -c`, redirects) via git worktree content fingerprinting (ignoring pure prose/markdown edits like `HANDOVER.md`)—clears the dirty list only when a parsed top-level read-only verification command succeeds (rejecting spoofed `echo pytest`/commit messages, `--fix`/`--collect-only`, and error-swallowing tails like `\|\| true` or `; true`), and tracks non-probe shell failure → recovery cycles (redacting secrets from summaries). |
+| `PostToolUse` | File write/edit tools & shell commands | Tracks edited code/config files per conversation/session—including shell-based code edits (`sed -i`, `python -c`, redirects) via git worktree content fingerprinting (ignoring pure prose/markdown edits like `HANDOVER.md`)—clears the dirty list only when a parsed top-level read-only verification command succeeds (rejecting spoofed `echo pytest`/commit messages, `--fix`/`--collect-only`, non-`pipefail` exit-masking pipes like `\| tail`, and error-swallowing tails like `\|\| true` or `; true`), and tracks non-probe shell failure → recovery cycles (redacting secrets from summaries). |
 | `Stop` | Turn completion | **1. Verification guard:** if edited code/config files remain unverified on normal turn completion, nudges the agent **once** (`continue` in Antigravity, `block` in Claude Code/Codex) to run `./check.sh` / `./check.ps1` (or state explicitly what could not be verified).<br>**2. Repo-scoped auto-learning & graduation reflection:** once verified, if the session recovered from non-trivial command failures (≥2 non-probe failures or a failed check after editing) and hasn't already logged a lesson, nudges **once** in initialized repos (`.agents/rules/local.md`, `GEMINI.md`, or `.agents/rules/project.md` present) to graduate repeatable, mechanically checkable codebase traps into a test, lint rule, or `./check.sh`/`./check.ps1` check—or log a 1-line Solved Gotcha / update `.agents/skills/` (skipping trivial typos). Automatically appends a `/graduate-gotchas` hint once ≥8 prose gotchas accumulate or `.agents/rules/local.md` reaches ~12 KB. Never loops (`continuationActive` / `stop_hook_active` + cycle reset guarded) and stays silent in uninitialized repos. |
 
 Hooks are intentionally narrow (never `"matcher": "*"` or `PreInvocation`) to avoid per-step latency, never bypass host permission prompts on `allow`, and fail open if `node` is unavailable.

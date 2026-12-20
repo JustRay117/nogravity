@@ -66,11 +66,19 @@ const SECRET_PATTERNS = [
   },
   {
     label: "API secret key",
-    regex: /\bsk-(?:(?:proj-|ant-api\d+-|live_|test_)[A-Za-z0-9\-_]{20,}|[A-Za-z0-9]{32,})\b/,
+    regex: /\bsk-(?:(?:proj-|svcacct-|ant-api\d+-)[A-Za-z0-9\-_]{20,}|[A-Za-z0-9]{32,})\b/,
   },
   {
     label: "Stripe secret key",
-    regex: /\b(?:rk_live_|whsec_)[A-Za-z0-9]{20,}\b/,
+    regex: /\b(?:[sr]k_(?:live|test)_|whsec_)[A-Za-z0-9]{20,}\b/,
+  },
+  {
+    label: "GitLab personal access token",
+    regex: /\bglpat-[A-Za-z0-9_-]{20,}\b/,
+  },
+  {
+    label: "Hugging Face token",
+    regex: /\bhf_[A-Za-z0-9]{30,}\b/,
   },
   {
     label: "SendGrid API key",
@@ -97,7 +105,7 @@ const PLACEHOLDER_PASS_RE =
   /^(?:<[^>]+>|\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%|\{\{[^}]+\}\}|\*+|\.+|x+|pass(?:word)?|pwd|secret|token|changeme|placeholder|redacted|example|none|null|true|false|empty|unset|dummy|fake|test|sample|todo|tbd|your[_-]?(?:pass(?:word)?|secret|token|api[_-]?key)(?:[_-]?here)?)$/i;
 
 const SENSITIVE_KEY_ASSIGN_RE =
-  /\b([A-Za-z0-9_.-]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|AUTH_KEY|SIGNING_KEY)[A-Za-z0-9_.-]*)\s*[:=]\s*["']?([^\s"'`,;]{8,})["']?/gi;
+  /\b([A-Za-z0-9_.-]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|AUTH_KEY|SIGNING_KEY)[A-Za-z0-9_.-]*)["']?\s*[:=]\s*["']?([^\s"'`,;]{8,})["']?/gi;
 
 const NON_SECRET_KEY_SUFFIX_RE =
   /(?:_|-|\.)(?:PATH|FILE|DIR|DIRECTORY|URL|URI|HOST|PORT|ENV|VAR|NAME|HEADER|FLAG|ENABLED|DISABLED|REQUIRED|MODE|TYPE|COUNT|TIMEOUT|TTL|LEN|LENGTH|MIN|MAX|REGEX|PATTERN|LABEL|MSG|MESSAGE|HINT|PROMPT|GUARD|CHECK|POLICY|RULE|SCOPE|PREFIX|SUFFIX|FORMAT)$/i;
@@ -165,8 +173,8 @@ const DANGEROUS_RM_TARGETS = new Set([
   "c:/program files (x86)",
 ]);
 
-const GIT_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
-const WRAPPER_CMDS = new Set([
+export const GIT_VALUE_FLAGS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
+export const WRAPPER_CMDS = new Set([
   "sudo",
   "doas",
   "env",
@@ -195,7 +203,7 @@ const WRAPPER_VALUE_FLAGS = {
   stdbuf: new Set(["-i", "-o", "-e"]),
   watch: new Set(["-n", "--interval"]),
 };
-const SUBSHELL_CMDS = new Set(["sh", "bash", "zsh", "dash", "ksh", "powershell", "pwsh", "cmd", "su"]);
+export const SUBSHELL_CMDS = new Set(["sh", "bash", "zsh", "dash", "ksh", "powershell", "pwsh", "cmd", "su"]);
 const DB_CLI_CMDS = new Set(["psql", "mysql", "mariadb", "sqlite3", "sqlcmd", "mongosh", "redis-cli"]);
 const RM_WIN_CMDS = new Set(["remove-item", "ri", "del", "erase", "rd", "rmdir"]);
 const FETCH_CMDS = new Set(["curl", "wget", "fetch", "iwr", "invoke-webrequest", "irm", "invoke-restmethod"]);
@@ -278,7 +286,7 @@ const PROBE_GIT_SUBCMDS = new Set([
 ]);
 
 const SENSITIVE_FILE_REF_RE =
-  /(?:^|[\s"'=:@(])(?:~\/|\$HOME\/|\$\{HOME\}\/|%USERPROFILE%[\\/]|\/(?:home|Users)\/[^/\s]+\/|\/root\/)?(?:\.ssh(?:\/|\\|$)|\.aws(?:\/|\\|$)|\.gnupg(?:\/|\\|$)|\.kube\/config\b|\.netrc\b|\.npmrc\b|\.pypirc\b|\.gemini\/config\/config\.json\b)|(?:^|[\s"'=:@(/\\])\.env(?:\.(?:local|prod|production|staging|dev|development|secret))?(?=$|[\s"'&|;)])|(?:^|[\s"'=:@])\/etc\/shadow\b/i;
+  /(?:^|[\s"'=:@(])(?:~\/|\$HOME\/|\$\{HOME\}\/|%USERPROFILE%[\\/]|\/(?:home|Users)\/[^/\s]+\/|\/root\/)?(?:\.ssh(?:\/|\\|$)|\.aws(?:\/|\\|$)|\.gnupg(?:\/|\\|$)|\.kube\/config\b|\.docker\/config\.json\b|\.git-credentials\b|\.netrc\b|\.npmrc\b|\.pypirc\b|\.gemini\/config\/config\.json\b)|(?:^|[\s"'=:@(/\\])\.env(?:\.(?:local|prod|production|staging|dev|development|secret))?(?=$|[\s"'&|;)])|(?:^|[\s"'=:@])\/etc\/shadow\b/i;
 
 export async function readStdinJson() {
   const chunks = [];
@@ -357,12 +365,16 @@ export function extractEventContext(payload = {}) {
   const args = toolCall.args || payload.tool_input || {};
   const cwd = payload.cwd || (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : "");
 
-  const resp = payload.tool_response;
-  let hadError = Boolean(payload.error && String(payload.error).trim().length > 0) || payload.is_error === true;
+  const resp = payload.tool_response || payload.toolResponse || payload.toolResult;
+  let hadError =
+    Boolean(payload.error && String(payload.error).trim().length > 0) ||
+    payload.is_error === true ||
+    payload.isError === true;
   if (!hadError && resp && typeof resp === "object") {
     if (
       resp.is_error === true ||
       resp.isError === true ||
+      resp.interrupted === true ||
       (typeof resp.exit_code === "number" && resp.exit_code !== 0) ||
       (typeof resp.exitCode === "number" && resp.exitCode !== 0) ||
       (typeof resp.error === "string" && resp.error.trim().length > 0)
@@ -384,7 +396,7 @@ export function extractWritePaths(args = {}) {
   const patchText = typeof args.patch === "string" ? args.patch : typeof args.input === "string" ? args.input : "";
   if (!patchText) return [];
   const paths = [];
-  for (const match of patchText.matchAll(/^\*\*\*\s+(?:Add|Update|Move\s+to)\s*(?:File)?:\s*(.+)$/gm)) {
+  for (const match of patchText.matchAll(/^\*\*\*\s+(?:Add|Update|Delete|Move\s+to)\s*(?:File)?:\s*(.+)$/gm)) {
     const p = match[1].trim();
     if (p && !paths.includes(p)) paths.push(p);
   }
@@ -575,7 +587,9 @@ export function detectProtectedPathWrite(filePath, cwd) {
     if (
       /(?:^|\/)\.ssh(?:\/|$)/.test(lower) ||
       /(?:^|\/)\.aws(?:\/|$)/.test(lower) ||
-      /(?:^|\/)\.gnupg(?:\/|$)/.test(lower)
+      /(?:^|\/)\.gnupg(?:\/|$)/.test(lower) ||
+      /(?:^|\/)\.docker\/config\.json$/.test(lower) ||
+      /(?:^|\/)\.git-credentials$/.test(lower)
     ) {
       return {
         decision: "ask",
@@ -708,21 +722,158 @@ function isVerifierSegment(rawSeg) {
   return false;
 }
 
+const PIPE_FILTER_CMDS = new Set([
+  "head",
+  "tail",
+  "grep",
+  "egrep",
+  "fgrep",
+  "rg",
+  "ag",
+  "ack",
+  "wc",
+  "cat",
+  "sort",
+  "uniq",
+  "cut",
+  "tr",
+  "less",
+  "more",
+  "jq",
+  "column",
+  "nl",
+  "fmt",
+  "fold",
+  "findstr",
+  "select-string",
+  "tee",
+]);
+const SAFE_POST_VERIFY_CMDS = new Set(["echo", "printf", "true", ":", "cd", "pwd", "date"]);
+const MUTATING_FIND_FLAGS = new Set([
+  "-delete",
+  "-exec",
+  "-execdir",
+  "-ok",
+  "-okdir",
+  "-fprint",
+  "-fprint0",
+  "-fprintf",
+  "-fls",
+]);
+
+function hasNonNullRedirect(segRedirects) {
+  return (segRedirects || []).some((t) => !/^\/dev\/null$|^nul$/i.test(String(t || "").trim()));
+}
+
+function isIgnorableProbeSegment(segObj) {
+  if (hasNonNullRedirect(segObj.redirects)) return false;
+  const seg = stripLeadingWrappers(segObj.tokens);
+  if (seg.length === 0) return true;
+  const base = cmdBasename(seg[0]);
+  if (base === "find" && seg.some((t) => MUTATING_FIND_FLAGS.has(t))) {
+    return false;
+  }
+  if (PROBE_CMDS.has(base)) return true;
+  if (base === "git") {
+    const args = seg.slice(1);
+    let i = 0;
+    while (i < args.length) {
+      const tok = args[i];
+      if (GIT_VALUE_FLAGS.has(tok)) {
+        i += 2;
+        continue;
+      }
+      if (tok.startsWith("-")) {
+        i++;
+        continue;
+      }
+      break;
+    }
+    const sub = (args[i] || "").toLowerCase();
+    const rest = args.slice(i + 1);
+    if (PROBE_GIT_SUBCMDS.has(sub)) return true;
+    if (sub === "config" && rest.some((t) => t === "--get" || t === "--list" || t === "-l")) return true;
+    if (sub === "branch" && rest.some((t) => t === "--list" || t === "--show-current")) return true;
+  }
+  return false;
+}
+
+function isSafePostVerifySegment(segObj, isPiped) {
+  if (hasNonNullRedirect(segObj.redirects)) return false;
+  const seg = stripLeadingWrappers(segObj.tokens);
+  if (seg.length === 0) return true;
+  if (!isPiped && isVerifierSegment(segObj.tokens)) return true;
+  const base = cmdBasename(seg[0]);
+  if (isPiped) {
+    if (PIPE_FILTER_CMDS.has(base)) return true;
+    if (
+      base === "sed" &&
+      !seg.slice(1).some((a) => a === "-i" || a.startsWith("-i") || a === "--in-place" || a.startsWith("--in-place="))
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (SAFE_POST_VERIFY_CMDS.has(base)) return true;
+  return isIgnorableProbeSegment(segObj);
+}
+
 export function isVerificationCommand(command) {
   const cmd = String(command || "").trim();
   if (!cmd) return false;
-  const { segments } = parseShellCommands(cmd);
+  const { segments, embeddedCommands } = parseShellCommands(cmd);
   if (segments.length === 0) return false;
+  for (const sub of embeddedCommands) {
+    if (!isIgnorableProbeCommand(sub)) return false;
+  }
 
   let sawVerifier = false;
+  let pipefailActive = false;
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
-    if (!isVerifierSegment(seg.tokens)) continue;
+    if (sawVerifier && (seg.prevOp === "||" || seg.prevOp === "&" || seg.prevOp === ";")) {
+      return false;
+    }
 
-    // Reject error-swallowing or exit-code-masking chains (e.g. `./check.sh || true` or `./check.sh; true`)
+    const head = stripLeadingWrappers(seg.tokens);
+    if (
+      head.length >= 2 &&
+      head[0] === "set" &&
+      seg.prevOp !== "(" &&
+      (seg.nextOp === "&&" || seg.nextOp === ";")
+    ) {
+      for (let j = 1; j < head.length; j++) {
+        const tok = head[j];
+        if ((tok === "-o" || /^-[a-zA-Z]*o$/.test(tok)) && head[j + 1] === "pipefail") {
+          pipefailActive = true;
+          j++;
+        } else if ((tok === "+o" || /^\+[a-zA-Z]*o$/.test(tok)) && head[j + 1] === "pipefail") {
+          pipefailActive = false;
+          j++;
+        }
+      }
+      continue;
+    }
+
+    if (!sawVerifier) {
+      if (!isVerifierSegment(seg.tokens)) continue;
+      if (hasNonNullRedirect(seg.redirects)) return false;
+      if (seg.nextOp === "||" || seg.nextOp === "&") return false;
+      if (seg.nextOp === "|" && !pipefailActive) return false;
+      if (seg.nextOp === ";" && i < segments.length - 1) return false;
+      sawVerifier = true;
+      continue;
+    }
+
+    // Every segment after a verifier must preserve exit status and stay strictly read-only
+    // (rejects `|| true`, `; true`, `&`, non-pipefail `|`, and mutating chains like `npm test && sed -i ...`).
+    if (seg.prevOp === "|" && !pipefailActive) return false;
     if (seg.nextOp === "||" || seg.nextOp === "&") return false;
+    if (seg.nextOp === "|" && !pipefailActive) return false;
     if (seg.nextOp === ";" && i < segments.length - 1) return false;
-    sawVerifier = true;
+
+    const isPiped = seg.prevOp === "|";
+    if (!isSafePostVerifySegment(seg, isPiped)) return false;
   }
   return sawVerifier;
 }
@@ -732,37 +883,23 @@ export function isIgnorableProbeCommand(command) {
   if (redirects.length > 0) return false;
   if (segments.length === 0) return true;
   for (const segObj of segments) {
-    const seg = stripLeadingWrappers(segObj.tokens);
-    if (seg.length === 0) continue;
-    const base = cmdBasename(seg[0]);
-    if (base === "find" && seg.some((t) => t === "-delete" || t === "-exec" || t === "-execdir")) {
-      return false;
-    }
-    if (PROBE_CMDS.has(base)) continue;
-    if (base === "git") {
-      const args = seg.slice(1);
-      let i = 0;
-      while (i < args.length) {
-        const tok = args[i];
-        if (GIT_VALUE_FLAGS.has(tok)) {
-          i += 2;
-          continue;
-        }
-        if (tok.startsWith("-")) {
-          i++;
-          continue;
-        }
-        break;
-      }
-      const sub = (args[i] || "").toLowerCase();
-      const rest = args.slice(i + 1);
-      if (PROBE_GIT_SUBCMDS.has(sub)) continue;
-      if (sub === "config" && rest.some((t) => t === "--get" || t === "--list" || t === "-l")) continue;
-      if (sub === "branch" && rest.some((t) => t === "--list" || t === "--show-current")) continue;
-    }
-    return false;
+    if (!isIgnorableProbeSegment(segObj)) return false;
   }
   return true;
+}
+
+export function extractCommandExecutables(command) {
+  const { segments } = parseShellCommands(command);
+  const exes = [];
+  for (const segObj of segments) {
+    const stripped = stripLeadingWrappers(segObj.tokens);
+    if (stripped.length === 0) continue;
+    const base = cmdBasename(stripped[0]);
+    if (base && !base.includes("=") && !exes.includes(base)) {
+      exes.push(base);
+    }
+  }
+  return exes;
 }
 
 const SENSITIVE_ASSIGNMENT_RE =
@@ -819,14 +956,37 @@ export function detectCheckScript(cwd) {
   return null;
 }
 
+function hasGotchaHeading(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return false;
+    const text = fs.readFileSync(filePath, "utf8");
+    return /^#{1,6}\s+.*(?:solved gotchas|lessons already paid for)/im.test(text);
+  } catch {
+    return false;
+  }
+}
+
 export function detectLearningTargets(cwd) {
   if (!cwd) {
-    return { hasLocalMd: false, hasGeminiMd: false, hasProjectMd: false };
+    return {
+      hasLocalMd: false,
+      hasGeminiMd: false,
+      hasProjectMd: false,
+      hasClaudeMd: false,
+      hasAgentsMd: false,
+    };
   }
   const hasLocalMd = fs.existsSync(path.join(cwd, ".agents", "rules", "local.md"));
   const hasGeminiMd = fs.existsSync(path.join(cwd, "GEMINI.md"));
   const hasProjectMd = fs.existsSync(path.join(cwd, ".agents", "rules", "project.md"));
-  return { hasLocalMd, hasGeminiMd, hasProjectMd };
+  const hasHandoverMd = fs.existsSync(path.join(cwd, "HANDOVER.md"));
+  const claudePath = path.join(cwd, "CLAUDE.md");
+  const agentsPath = path.join(cwd, "AGENTS.md");
+  // Recognize CLAUDE.md / AGENTS.md only when opted in (HANDOVER.md or explicit gotcha/lessons heading)
+  // so bare upstream OSS repos shipping AGENTS.md / CLAUDE.md stay completely silent.
+  const hasClaudeMd = fs.existsSync(claudePath) && (hasHandoverMd || hasGotchaHeading(claudePath));
+  const hasAgentsMd = fs.existsSync(agentsPath) && (hasHandoverMd || hasGotchaHeading(agentsPath));
+  return { hasLocalMd, hasGeminiMd, hasProjectMd, hasClaudeMd, hasAgentsMd };
 }
 
 export function countGotchaEntriesInText(text) {
@@ -868,14 +1028,18 @@ export function countGotchaEntriesInText(text) {
 
 export function analyzeGotchaBacklog(cwd) {
   if (!cwd) return { totalCount: 0, localBytes: 0, shouldSuggestAudit: false };
+  const targets = detectLearningTargets(cwd);
   const candidates = [
-    { filePath: path.join(cwd, ".agents", "rules", "local.md"), isLocal: true },
-    { filePath: path.join(cwd, "GEMINI.md"), isLocal: false },
-    { filePath: path.join(cwd, ".agents", "rules", "project.md"), isLocal: false },
+    { filePath: path.join(cwd, ".agents", "rules", "local.md"), isLocal: true, enabled: targets.hasLocalMd },
+    { filePath: path.join(cwd, "GEMINI.md"), isLocal: false, enabled: targets.hasGeminiMd },
+    { filePath: path.join(cwd, ".agents", "rules", "project.md"), isLocal: false, enabled: targets.hasProjectMd },
+    { filePath: path.join(cwd, "CLAUDE.md"), isLocal: false, enabled: targets.hasClaudeMd },
+    { filePath: path.join(cwd, "AGENTS.md"), isLocal: false, enabled: targets.hasAgentsMd },
   ];
   let totalCount = 0;
   let localBytes = 0;
-  for (const { filePath, isLocal } of candidates) {
+  for (const { filePath, isLocal, enabled } of candidates) {
+    if (!enabled) continue;
     try {
       if (!fs.existsSync(filePath)) continue;
       const raw = fs.readFileSync(filePath);
@@ -978,6 +1142,7 @@ export function parseShellCommands(command) {
   const input = String(command || "");
   const segments = [];
   const redirects = [];
+  let segRedirects = [];
   let tokens = [];
   let current = "";
   let inSingle = false;
@@ -989,6 +1154,7 @@ export function parseShellCommands(command) {
     if (current.length > 0) {
       if (expectingRedirectTarget) {
         redirects.push(current);
+        segRedirects.push(current);
         expectingRedirectTarget = false;
       } else {
         tokens.push(current);
@@ -1012,13 +1178,18 @@ export function parseShellCommands(command) {
       const stripped = stripLeadingWrappers(tokens);
       if (stripped.length > 1 && cmdBasename(stripped[0]) === "tee") {
         for (const arg of stripped.slice(1)) {
-          if (!arg.startsWith("-")) redirects.push(arg);
+          if (!arg.startsWith("-")) {
+            redirects.push(arg);
+            segRedirects.push(arg);
+          }
         }
       }
-      segments.push({ tokens, prevOp, nextOp });
+      segments.push({ tokens, prevOp, nextOp, redirects: segRedirects });
       tokens = [];
+      segRedirects = [];
       prevOp = nextOp;
     } else if (nextOp) {
+      segRedirects = [];
       prevOp = nextOp;
     }
   };
@@ -1166,7 +1337,7 @@ export function extractRedirectTargets(command) {
   return targets;
 }
 
-function cmdBasename(token) {
+export function cmdBasename(token) {
   const raw = String(token || "");
   // Unescape POSIX command-name obfuscation like `g\it` or `r\m` without mangling Windows paths (C:\..., .\...)
   let cleaned = raw;
@@ -1187,7 +1358,7 @@ function cmdBasename(token) {
   return base.replace(/\.(?:exe|cmd|bat|ps1)$/, "");
 }
 
-function stripLeadingWrappers(tokens) {
+export function stripLeadingWrappers(tokens) {
   let idx = 0;
   while (idx < tokens.length) {
     const tok = tokens[idx];
@@ -1628,7 +1799,7 @@ export function detectDestructiveCommand(command, depth = 0) {
           return `find -delete targets broad/system path (${effectivePaths.join(", ")})`;
         }
       }
-      const execIdx = args.findIndex((a) => a === "-exec" || a === "-execdir");
+      const execIdx = args.findIndex((a) => a === "-exec" || a === "-execdir" || a === "-ok" || a === "-okdir");
       if (execIdx >= 0 && depth < 4) {
         const execTokens = [];
         for (let j = execIdx + 1; j < args.length; j++) {
@@ -1797,13 +1968,13 @@ export function detectShellSecretLeak(command, cwd) {
   return null;
 }
 
-export function computeCodeWorktreeSnapshot(cwd, artifactDir) {
-  if (!cwd) return null;
+export function computeCodeWorktreeSnapshot(cwd, artifactDir, timeoutMs = 1500) {
+  if (!cwd || timeoutMs <= 0) return null;
   try {
     const out = execFileSync("git", ["status", "--porcelain", "-uall"], {
       cwd,
       encoding: "utf8",
-      timeout: 1500,
+      timeout: timeoutMs,
       stdio: ["ignore", "pipe", "ignore"],
     });
     const files = {};
@@ -1834,6 +2005,18 @@ export function computeCodeWorktreeSnapshot(cwd, artifactDir) {
   } catch {
     return null;
   }
+}
+
+export function worktreeSnapshotsEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
 }
 
 export function diffWorktreeSnapshots(beforeFiles, afterFiles) {
@@ -1892,8 +2075,27 @@ function externalGuardsEnabled(specificVar) {
   return true;
 }
 
-export function checkExternalDcg(command, cwd) {
-  if (!externalGuardsEnabled("NOGRAVITY_DCG")) return null;
+function execExternalGuard(binPath, args, opts) {
+  // Node.js 18.20.2+/20.12.2+/22+ rejects direct execFileSync of .cmd/.bat on Windows (CVE-2024-27980).
+  // Args are always static constant tokens (user payload is passed exclusively over stdin), and we
+  // reject cmd metacharacters in binPath before invoking cmd.exe /d /s /c.
+  if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binPath)) {
+    if (/[&|<>^%!\r\n"]/.test(binPath)) {
+      throw new Error("Refusing .cmd/.bat path with cmd metacharacters");
+    }
+    const comspec = process.env.ComSpec || "cmd.exe";
+    const cmdLine = `""${binPath}" ${args.join(" ")}"`;
+    return execFileSync(comspec, ["/d", "/s", "/c", cmdLine], {
+      ...opts,
+      windowsVerbatimArguments: true,
+      windowsHide: true,
+    });
+  }
+  return execFileSync(binPath, args, opts);
+}
+
+export function checkExternalDcg(command, cwd, timeoutMs = 1500) {
+  if (timeoutMs <= 0 || !externalGuardsEnabled("NOGRAVITY_DCG")) return null;
   const dcgBin = resolveSafePathBinary("dcg", cwd);
   if (!dcgBin) return null;
 
@@ -1903,10 +2105,10 @@ export function checkExternalDcg(command, cwd) {
   });
 
   try {
-    const stdout = execFileSync(dcgBin, ["hook"], {
+    const stdout = execExternalGuard(dcgBin, ["hook"], {
       input: hookInput,
       encoding: "utf8",
-      timeout: 1500,
+      timeout: timeoutMs,
       stdio: ["pipe", "pipe", "pipe"],
     }).trim();
     if (!stdout) return null;
@@ -1952,8 +2154,8 @@ export function checkExternalDcg(command, cwd) {
   }
 }
 
-export function checkExternalGitleaks(texts, cwd) {
-  if (!externalGuardsEnabled("NOGRAVITY_GITLEAKS")) return null;
+export function checkExternalGitleaks(texts, cwd, timeoutMs = 1500) {
+  if (timeoutMs <= 0 || !externalGuardsEnabled("NOGRAVITY_GITLEAKS")) return null;
   const gitleaksBin = resolveSafePathBinary("gitleaks", cwd);
   if (!gitleaksBin) return null;
 
@@ -1961,11 +2163,11 @@ export function checkExternalGitleaks(texts, cwd) {
   if (!combined) return null;
 
   try {
-    execFileSync(gitleaksBin, ["stdin", "--no-banner", "--redact", "--exit-code", "1"], {
+    execExternalGuard(gitleaksBin, ["stdin", "--no-banner", "--redact", "--exit-code", "1"], {
       input: combined,
       encoding: "utf8",
-      timeout: 2000,
-      stdio: ["pipe", "pipe", "pipe"],
+      timeout: timeoutMs,
+      stdio: ["pipe", "ignore", "ignore"],
     });
     return null;
   } catch (err) {
@@ -1989,7 +2191,10 @@ export function getStateFile(payload = {}) {
 export function defaultState() {
   return {
     dirtyFiles: [],
+    verifyRevision: 0,
+    verifyNudgedKey: "",
     failedCommands: [],
+    failedExecutables: [],
     failureCount: 0,
     failedAfterEdit: false,
     recoveredAfterFailure: false,
@@ -2008,7 +2213,10 @@ export function readState(stateFile) {
         ...defaultState(),
         ...parsed,
         dirtyFiles: parsed.dirtyFiles,
+        verifyRevision: typeof parsed.verifyRevision === "number" ? parsed.verifyRevision : 0,
+        verifyNudgedKey: typeof parsed.verifyNudgedKey === "string" ? parsed.verifyNudgedKey : "",
         failedCommands: Array.isArray(parsed.failedCommands) ? parsed.failedCommands : [],
+        failedExecutables: Array.isArray(parsed.failedExecutables) ? parsed.failedExecutables : [],
         worktreeFiles:
           parsed.worktreeFiles && typeof parsed.worktreeFiles === "object" && !Array.isArray(parsed.worktreeFiles)
             ? parsed.worktreeFiles
