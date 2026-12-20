@@ -1993,12 +1993,12 @@ export function computeCodeWorktreeSnapshot(cwd, artifactDir, timeoutMs = 1500) 
         const st = fs.statSync(abs);
         if (st.isFile() && st.size <= 262144) {
           const digest = crypto.createHash("sha256").update(fs.readFileSync(abs)).digest("hex").slice(0, 16);
-          files[rel] = `${status}:${digest}`;
+          files[rel] = `sha256:${digest}`;
         } else {
-          files[rel] = `${status}:${st.size}:${Math.floor(st.mtimeMs)}`;
+          files[rel] = `stat:${st.size}:${Math.floor(st.mtimeMs)}`;
         }
       } catch {
-        files[rel] = `${status}:missing`;
+        files[rel] = "missing";
       }
     }
     return files;

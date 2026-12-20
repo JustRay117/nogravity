@@ -1429,3 +1429,77 @@ test("hook lifecycle regressions: Delete File patches, interrupted runs, Turn-2 
     fs.rmSync(bareStatePath, { force: true });
   }
 });
+
+test("post-tool worktree snapshot: git add and git commit after passing verification do not re-dirty unchanged files", () => {
+  const gitRepo = makeTempDir("nogravity-git-add-clean-");
+  const gitArt = makeTempDir("nogravity-git-add-art-");
+  try {
+    const gitOpts = { cwd: gitRepo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
+    execFileSync("git", ["init", "-q"], gitOpts);
+    execFileSync("git", ["config", "user.email", "test@example.com"], gitOpts);
+    execFileSync("git", ["config", "user.name", "Test User"], gitOpts);
+    const srcFile = path.join(gitRepo, "app.js");
+    fs.writeFileSync(srcFile, "export const v = 1;\n", "utf8");
+    execFileSync("git", ["add", "app.js"], gitOpts);
+    execFileSync("git", ["commit", "-q", "-m", "init"], gitOpts);
+
+    // 1. Edit code -> post-tool marks dirty
+    fs.writeFileSync(srcFile, "export const v = 2;\n", "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: "reg-git-add",
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      toolCall: { name: "edit_file", args: { Path: srcFile, Target: "1", Replacement: "2" } },
+    });
+
+    // 2. Passing verification clears dirtyFiles & snapshots content digest
+    runHook("hooks/post-tool.mjs", {
+      conversationId: "reg-git-add",
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      toolCall: { name: "run_command", args: { CommandLine: "node --test" } },
+    });
+
+    // 3. git add flips git status (" M" -> "M ") without changing file content
+    runHook("hooks/pre-tool.mjs", {
+      conversationId: "reg-git-add",
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      toolCall: { name: "run_command", args: { CommandLine: "git add app.js" } },
+    });
+    execFileSync("git", ["add", "app.js"], gitOpts);
+    runHook("hooks/post-tool.mjs", {
+      conversationId: "reg-git-add",
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      toolCall: { name: "run_command", args: { CommandLine: "git add app.js" } },
+    });
+
+    // 4. git commit clears git status without re-dirtying
+    runHook("hooks/pre-tool.mjs", {
+      conversationId: "reg-git-add",
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      toolCall: { name: "run_command", args: { CommandLine: 'git commit -m "bump"' } },
+    });
+    execFileSync("git", ["commit", "-q", "-m", "bump"], gitOpts);
+    runHook("hooks/post-tool.mjs", {
+      conversationId: "reg-git-add",
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      toolCall: { name: "run_command", args: { CommandLine: 'git commit -m "bump"' } },
+    });
+
+    const stopAfterCommit = runHook("hooks/stop-verify.mjs", {
+      conversationId: "reg-git-add",
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopAfterCommit.decision, "allow", "git add + git commit after verification must not re-dirty");
+  } finally {
+    fs.rmSync(gitRepo, { recursive: true, force: true });
+    fs.rmSync(gitArt, { recursive: true, force: true });
+  }
+});
