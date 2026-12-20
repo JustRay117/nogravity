@@ -370,7 +370,7 @@ if (SHELL_TOOLS.has(toolName)) {
     return real ? isMemoryOrRuleFile(real) : false;
   });
   if (memoryRedirect) {
-    const gitleaksHit = await checkExternalGitleaks([command], cwd, subprocessBudgetMs(1500));
+    const gitleaksHit = await checkExternalGitleaks([command], cwd, subprocessBudgetMs(1200));
     if (gitleaksHit) {
       const base = normalizePath(memoryRedirect).split("/").pop() || memoryRedirect;
       emitPreTool(
@@ -411,7 +411,7 @@ if (SHELL_TOOLS.has(toolName)) {
   }
 
   // 4. Layer 2 optional dcg external booster (safe PATH lookup, fail-open to Layer 1)
-  const dcgHit = await checkExternalDcg(command, cwd, subprocessBudgetMs(1200));
+  const dcgHit = await checkExternalDcg(command, cwd, subprocessBudgetMs(1000));
   if (dcgHit) {
     emitPreTool(
       protocol,

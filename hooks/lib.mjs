@@ -2083,7 +2083,7 @@ function killProcessTree(child) {
       execFileSync(fs.existsSync(taskkill) ? taskkill : "taskkill", ["/PID", String(child.pid), "/T", "/F"], {
         stdio: "ignore",
         windowsHide: true,
-        timeout: 500,
+        timeout: 1500,
       });
       return;
     } catch {
