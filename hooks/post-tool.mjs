@@ -2,6 +2,8 @@ import path from "node:path";
 import {
   SHELL_TOOLS,
   WRITE_TOOLS,
+  computeCodeWorktreeSnapshot,
+  diffWorktreeSnapshots,
   extractCommand,
   extractEventContext,
   extractWritePaths,
@@ -19,6 +21,11 @@ import {
 } from "./lib.mjs";
 
 const payload = await readStdinJson();
+if (payload.__parseError) {
+  writeJson({});
+  process.exit(0);
+}
+
 const { toolName, args, cwd, hadError } = extractEventContext(payload);
 const stateFile = getStateFile(payload);
 
@@ -55,42 +62,72 @@ if (SHELL_TOOLS.has(toolName)) {
   const isProbe = isIgnorableProbeCommand(command);
   const isVerify = isVerificationCommand(command);
 
+  let state = null;
+  const ensureState = () => {
+    if (!state) state = readState(stateFile);
+    return state;
+  };
+
+  // Detect code edits made via shell commands (e.g. sed -i, python -c, cat > file, git apply)
+  // by diffing against the worktree fingerprint captured before the command or on last pass.
+  if (cwd && !isProbe && !isVerify) {
+    const afterSnap = computeCodeWorktreeSnapshot(cwd, payload.artifactDirectoryPath);
+    if (afterSnap !== null) {
+      const current = readState(stateFile);
+      if (current.worktreeFiles !== null) {
+        const changed = diffWorktreeSnapshots(current.worktreeFiles, afterSnap);
+        if (changed.length > 0) {
+          const s = ensureState();
+          for (const rel of changed) {
+            if (!s.dirtyFiles.includes(rel)) {
+              s.dirtyFiles.push(rel);
+            }
+          }
+          s.worktreeFiles = afterSnap;
+        }
+      } else {
+        const s = ensureState();
+        s.worktreeFiles = afterSnap;
+      }
+    }
+  }
+
   if (hadError) {
     if (!isProbe) {
-      const state = readState(stateFile);
-      state.failureCount = (state.failureCount || 0) + 1;
-      if (state.dirtyFiles.length > 0) {
-        state.failedAfterEdit = true;
+      const s = ensureState();
+      s.failureCount = (s.failureCount || 0) + 1;
+      if (s.dirtyFiles.length > 0) {
+        s.failedAfterEdit = true;
       }
       const summary = summarizeCommand(command);
-      if (summary && !state.failedCommands.includes(summary) && state.failedCommands.length < 5) {
-        state.failedCommands.push(summary);
+      if (summary && !s.failedCommands.includes(summary) && s.failedCommands.length < 5) {
+        s.failedCommands.push(summary);
       }
-      state.recoveredAfterFailure = false;
-      state.learnedThisCycle = false;
-      state.reflectionNudged = false;
-      state.updatedAt = Date.now();
-      writeState(stateFile, state);
+      s.recoveredAfterFailure = false;
+      s.learnedThisCycle = false;
+      s.reflectionNudged = false;
     }
-  } else {
-    let state = null;
-    if (isVerify) {
-      state = readState(stateFile);
-      state.dirtyFiles = [];
-      if (!state.learnedThisCycle && (state.failureCount >= 2 || (state.failureCount >= 1 && state.failedAfterEdit))) {
-        state.recoveredAfterFailure = true;
-      }
-    } else if (!isProbe) {
-      const current = readState(stateFile);
-      if (!current.learnedThisCycle && current.failureCount >= 2) {
-        state = current;
-        state.recoveredAfterFailure = true;
-      }
+  } else if (isVerify) {
+    const s = ensureState();
+    s.dirtyFiles = [];
+    if (cwd) {
+      const snap = computeCodeWorktreeSnapshot(cwd, payload.artifactDirectoryPath);
+      if (snap !== null) s.worktreeFiles = snap;
     }
-    if (state) {
-      state.updatedAt = Date.now();
-      writeState(stateFile, state);
+    if (!s.learnedThisCycle && (s.failureCount >= 2 || (s.failureCount >= 1 && s.failedAfterEdit))) {
+      s.recoveredAfterFailure = true;
     }
+  } else if (!isProbe) {
+    const current = state || readState(stateFile);
+    if (!current.learnedThisCycle && current.failureCount >= 2) {
+      const s = ensureState();
+      s.recoveredAfterFailure = true;
+    }
+  }
+
+  if (state) {
+    state.updatedAt = Date.now();
+    writeState(stateFile, state);
   }
 }
 

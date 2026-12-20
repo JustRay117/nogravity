@@ -19,6 +19,10 @@ function allowStop() {
   process.exit(0);
 }
 
+if (payload.__parseError) {
+  allowStop();
+}
+
 function continueStop(reason) {
   if (protocol === "claude") {
     writeJson({ decision: "block", reason });

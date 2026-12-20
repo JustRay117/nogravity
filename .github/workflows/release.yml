@@ -57,7 +57,7 @@ jobs:
         run: |
           bash -n install.sh
           test -x install.sh || { echo "::error::install.sh must be executable"; exit 1; }
-          node --test tests/hooks.test.mjs
+          node --test tests/*.test.mjs
           python3 - <<'PY'
           import glob, json, os, pathlib, re, sys
 

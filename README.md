@@ -103,7 +103,8 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 │       └── init-agent-setup/
 │           └── SKILL.md
 ├── tests/
-│   └── hooks.test.mjs               # Node built-in test suite (Antigravity + Claude Code/Codex protocols)
+│   ├── hooks.test.mjs               # Node built-in hook test suite (Antigravity + Claude Code/Codex protocols)
+│   └── guardrails-redteam.test.mjs  # 4-layer adversarial evasion matrix, benign FP corpus, git state & bridge tests
 ├── install.sh                       # Non-destructive Unix/WSL installer (--plugin, --symlink, --uninstall)
 ├── install.ps1                      # Non-destructive Windows PowerShell 5.1/7+ installer (-Plugin, -Uninstall)
 ├── ANTIGRAVITY-INIT-SETUP.md        # Single-file reference & copy-paste backup (drift-checked in CI)
@@ -115,7 +116,7 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 
 ## Quick Install
 
-Pin installs to a release tag (e.g., `v1.3.0`) so future changes on `main` don't surprise you. See [Releases](https://github.com/JustRay117/nogravity/releases) for `.tar.gz`/`.zip` archives (directly valid as Antigravity plugins) and `SHA256SUMS`.
+Pin installs to a release tag (e.g., `v1.3.1`) so future changes on `main` don't surprise you. See [Releases](https://github.com/JustRay117/nogravity/releases) for `.tar.gz`/`.zip` archives (directly valid as Antigravity plugins) and `SHA256SUMS`.
 
 ### Option 1: Native Antigravity Plugin (Recommended — Linux, macOS, WSL, Windows)
 
@@ -124,7 +125,7 @@ Installs the universal core rules, `/init-agent-setup` skill, and deterministic 
 **Via Antigravity CLI (`agy`):**
 
 ```bash
-git clone --branch v1.3.0 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.1 --depth 1 https://github.com/JustRay117/nogravity.git
 agy plugin install ./nogravity
 ```
 
@@ -133,7 +134,7 @@ agy plugin install ./nogravity
 Linux / macOS / WSL:
 
 ```bash
-git clone --branch v1.3.0 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.1 --depth 1 https://github.com/JustRay117/nogravity.git
 cd nogravity
 ./install.sh --plugin --dry-run
 ./install.sh --plugin
@@ -145,7 +146,7 @@ cd nogravity
 Windows (PowerShell):
 
 ```powershell
-git clone --branch v1.3.0 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.1 --depth 1 https://github.com/JustRay117/nogravity.git
 Set-Location nogravity
 .\install.ps1 -Plugin -DryRun
 .\install.ps1 -Plugin
@@ -181,7 +182,7 @@ agy plugin uninstall nogravity
 Linux / macOS / WSL:
 
 ```bash
-git clone --branch v1.3.0 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.1 --depth 1 https://github.com/JustRay117/nogravity.git
 cd nogravity
 ./install.sh --dry-run
 ./install.sh
@@ -199,7 +200,7 @@ cd nogravity
 Windows (PowerShell):
 
 ```powershell
-git clone --branch v1.3.0 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.1 --depth 1 https://github.com/JustRay117/nogravity.git
 Set-Location nogravity
 .\install.ps1 -DryRun
 .\install.ps1
@@ -235,8 +236,8 @@ When installed as a plugin (or wired through `adapters/`), `nogravity` runs thre
 
 | Event | Matcher | What it enforces |
 | --- | --- | --- |
-| `PreToolUse` | File write/edit tools & shell commands (`run_command` / `Bash`) | **Secret guard (`deny`):** blocks writes containing high-confidence credential patterns (PEM private keys, AWS `AKIA`/`ASIA`, GitHub `ghp_`/`github_pat_`, Google `AIza`, `sk-proj-`/`sk-ant-`/`sk-live_`, Slack tokens, JWTs, and credential-bearing DB/cache connection URLs such as `postgres://`/`mongodb+srv://`/`redis://`, while ignoring safe doc/env placeholders) to `HANDOVER.md`, `GEMINI.md`, `CLAUDE.md`, `AGENTS.md`, `.agents/`, `.claude/`, `.codex/`, or `.cursor/rules/`.<br>**Destructive command guard (`ask`):** prompts before `git push --force`/`-f` (or `--force-with-lease`/`--delete` on `main`/`master`), `git reset --hard`, `git clean -f` (non-dry-run), `git checkout -- .`/`-f`, `git restore .` (non-`--staged`-only), `git branch -D`, `git stash clear`, recursive `rm` / `Remove-Item` / `rmdir /s` targeting broad/system paths (`/`, `~`, `$HOME`, `.`, `..`, `C:\`, etc.), `mkfs`/`wipefs`/`dd of=/dev/...`, or DB CLI `DROP`/`TRUNCATE`/`FLUSHALL` (also unwrapping `bash -c` / `sh -c` / `pwsh -c` without tripping on commit messages or `echo`).<br>**Skills review gate (`ask`):** prompts whenever `git add` / `git commit` stages or commits non-`.gitkeep` files under `.agents/skills/`. |
-| `PostToolUse` | File write/edit tools & shell commands | Tracks edited code/config files per conversation/session (ignoring pure prose/markdown edits like `HANDOVER.md`), clears the dirty list only when a read-only verification command succeeds (ignoring failed runs and `--fix`/`--write` flags), and tracks non-probe shell failure → recovery cycles (ignoring read-only probes like `grep`/`rg`/`test`/`git rev-parse`, redacting secrets from summaries, and clearing when the agent writes `.agents/rules/local.md`, `.agents/rules/project.md`, `GEMINI.md`, or `.agents/skills/`). |
+| `PreToolUse` | File write/edit tools & shell commands (`run_command` / `Bash`) | **Secret guard (`deny`):** blocks writes (including symlink aliases and shell `>`/`>>`/`tee` redirects) containing canonical credential patterns (PEM/encrypted private keys, AWS `AKIA`/`ASIA`, GitHub, Google `AIza`, `sk-`, Stripe `rk_live_`/`whsec_`, SendGrid, npm/PyPI, Slack, JWTs, credential-bearing DB/cache URLs, `Authorization: Bearer`, and high-entropy sensitive key assignments—plus copying `.env`/`~/.ssh`/`~/.aws`—while ignoring safe doc/env placeholders) to `HANDOVER.md`, `GEMINI.md`, `CLAUDE.md`, `AGENTS.md`, `.agents/`, `.claude/`, `.codex/`, or `.cursor/rules/`. Optionally delegates to `gitleaks stdin` when installed on `PATH`.<br>**Protected-path guard (`deny` / `ask`):** blocks writes/redirects to `~/.gemini/config/config.json` (`deny`) and prompts before modifying `~/.gemini/config/plugins/nogravity/`, `~/.ssh/`, `~/.aws/`, `~/.gnupg/`, or `.git/hooks/` (`ask`).<br>**Destructive & capability guard (`ask`):** recursively parses subshells `(...)`/`{...}`, `$(...)`, backticks, `&`, wrappers (`sudo`/`doas`/`env`/`timeout`/`nice`/`xargs`/`eval`), backslash-escaped commands, and `sh -ec`/`cmd /c`/`pwsh -Command` to prompt before destructive `git` (`push --force`/`--mirror`, `reset --hard`, `clean -f`, `checkout .`, `switch -f`, `restore .`, `branch -D`, `stash clear`, `filter-branch`), broad/traversal `rm` / `Remove-Item` / `rd /s`, `find -delete`/`-exec`, broad `chmod`/`chown`/`rsync --delete`, inline `shutil.rmtree`/`fs.rmSync`, RCE pipes (`curl \| bash`, `iwr \| iex`, `bash <(curl ...)`), credential-exfil patterns (`.env`/`~/.ssh`/`~/.aws` + egress), infra/container/DB destruction (`terraform destroy`, `kubectl delete --all`, `docker system prune --volumes`, `DROP`/`TRUNCATE`/unscoped `DELETE FROM`, `FLUSHALL`), and fails-ask on malformed JSON payloads. Optionally delegates to `dcg` when installed on `PATH`.<br>**Skills review gate (`ask`):** prompts whenever `git add` / `git stage` / `git commit` (including `./`, `*`, `:/`, or wrapped/subshell forms) stages or commits non-`.gitkeep` files under `.agents/skills/`. |
+| `PostToolUse` | File write/edit tools & shell commands | Tracks edited code/config files per conversation/session—including shell-based code edits (`sed -i`, `python -c`, redirects) via git worktree content fingerprinting (ignoring pure prose/markdown edits like `HANDOVER.md`)—clears the dirty list only when a parsed top-level read-only verification command succeeds (rejecting spoofed `echo pytest`/commit messages, `--fix`/`--collect-only`, and error-swallowing tails like `\|\| true` or `; true`), and tracks non-probe shell failure → recovery cycles (redacting secrets from summaries). |
 | `Stop` | Turn completion | **1. Verification guard:** if edited code/config files remain unverified on normal turn completion, nudges the agent **once** (`continue` in Antigravity, `block` in Claude Code/Codex) to run `./check.sh` / `./check.ps1` (or state explicitly what could not be verified).<br>**2. Repo-scoped auto-learning & graduation reflection:** once verified, if the session recovered from non-trivial command failures (≥2 non-probe failures or a failed check after editing) and hasn't already logged a lesson, nudges **once** in initialized repos (`.agents/rules/local.md`, `GEMINI.md`, or `.agents/rules/project.md` present) to graduate repeatable, mechanically checkable codebase traps into a test, lint rule, or `./check.sh`/`./check.ps1` check—or log a 1-line Solved Gotcha / update `.agents/skills/` (skipping trivial typos). Automatically appends a `/graduate-gotchas` hint once ≥8 prose gotchas accumulate or `.agents/rules/local.md` reaches ~12 KB. Never loops (`continuationActive` / `stop_hook_active` + cycle reset guarded) and stays silent in uninitialized repos. |
 
 Hooks are intentionally narrow (never `"matcher": "*"` or `PreInvocation`) to avoid per-step latency, never bypass host permission prompts on `allow`, and fail open if `node` is unavailable.
@@ -288,16 +289,20 @@ Over time, auto-logged **Solved Gotchas** in `.agents/rules/local.md` and **Less
 
 - **Graphify:** `/init-agent-setup` scaffolds `.agents/rules/graphify.md` per-repo when Graphify is enabled (paying zero global tokens in non-Graphify repos). Install `config/rules/graphify.md` globally only if you run Graphify outside `/init-agent-setup` (it is a safe no-op unless `graphify-out/graph.json` exists). Install the local `graphify` CLI separately for offline code-graph navigation.
 - **Sandbox Git Rule:** `config/rules/git-commands.md` is intentionally kept out of the universal plugin—install it only on machines where the terminal sandbox mounts `.git/` read-only or blocks network access (`./install.sh --plugin --with-git-commands`).
+- **Destructive Command Guard (`dcg`):** Optional zero-config booster for `hooks/pre-tool.mjs`. If the single-binary Rust `dcg` CLI is installed on `PATH` (outside the current repo—CWD-planted binaries are refused), `pre-tool.mjs` delegates shell commands to `dcg hook` as a second opinion after Layer 1 checks and maps hits to `ask`, adding 50+ community security packs with <15 ms overhead. Disable via `NOGRAVITY_DCG=0` or `NOGRAVITY_EXTERNAL_GUARDS=0`.
+- **Gitleaks (`gitleaks`):** Optional zero-config booster for secret scanning. If `gitleaks` is installed on `PATH` (outside the current repo), `pre-tool.mjs` pipes memory/rule file writes through `gitleaks stdin --no-banner --redact` after Layer 1 checks (`deny` on hit, never run on regular source edits; disable via `NOGRAVITY_GITLEAKS=0` or `NOGRAVITY_EXTERNAL_GUARDS=0`), and `/init-agent-setup` can wire a read-only `gitleaks` scan into `check.sh` / `check.ps1`.
 
 ---
 
-## Safety Guarantees
+## Safety Guarantees & Threat Model
 
 - Never overwrites existing `GEMINI.md`, `HANDOVER.md`, `check.sh`, `check.ps1`, or `.agents/` files without explicit confirmation.
-- Never writes secrets, passwords, tokens, `.env` values, or private IPs into committed files—and enforces secret hygiene both in rules and deterministically via `hooks/pre-tool.mjs` on `HANDOVER.md`, `GEMINI.md`, `CLAUDE.md`, `AGENTS.md`, and agent rule/skill folders.
-- Prompts before running destructive shell/git/DB commands (`git push --force`, `git reset --hard`, `git clean -f`, broad recursive `rm` / `Remove-Item`, `DROP`/`TRUNCATE`) via `hooks/pre-tool.mjs`.
+- Never writes secrets, passwords, tokens, `.env` values, or private IPs into committed files—and enforces secret hygiene both in rules and deterministically via `hooks/pre-tool.mjs` (across file writes, symlinks, and shell redirects) on `HANDOVER.md`, `GEMINI.md`, `CLAUDE.md`, `AGENTS.md`, and agent rule/skill folders.
+- Blocks writes to `~/.gemini/config/config.json` and prompts before modifying `~/.gemini/config/plugins/nogravity/`, `~/.ssh/`, `~/.aws/`, `~/.gnupg/`, or `.git/hooks/`.
+- Prompts before running destructive shell/git/infra/DB commands, RCE pipes (`curl | bash`, `iwr | iex`), and credential-exfiltration patterns via `hooks/pre-tool.mjs` (backed by a 4-layer red-team & false-positive suite in `tests/guardrails-redteam.test.mjs`).
 - Never silently stages or commits newly created or updated `.agents/skills/` files before human review (enforced in both `skills-policy.md` and `hooks/pre-tool.mjs`).
-- Never runs destructive or auto-fixing commands (`--fix`, deploys, migrations, or external mutations) inside `check.sh` / `check.ps1` or verification checks.
+- Never runs destructive or auto-fixing commands (`--fix`, deploys, migrations, or external mutations) inside `check.sh` / `check.ps1` or verification checks, and catches shell-based code edits (`sed -i`, scripts) via git worktree fingerprinting in `hooks/post-tool.mjs`.
+- **Honest sandbox boundary (defense in depth):** Deterministic `PreToolUse` hooks are a fast, 0-token **seatbelt** against accidental agent mistakes and common prompt-injection vectors—they are not a kernel firewall against arbitrary scripts or compiled binaries. Pair `nogravity` with OS-level sandboxing (Antigravity's built-in sandbox, `@anthropic-ai/sandbox-runtime` / `srt` using Seatbelt or Bubblewrap, or container isolation) whenever hard filesystem/network isolation is required.
 
 ---
 
