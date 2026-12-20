@@ -13,7 +13,7 @@ Maintain a single concise handover file at `HANDOVER.md` (repo root — excluded
 - **Only** update `HANDOVER.md` when it already exists (or the user explicitly asks to create it) — never auto-create `HANDOVER.md` in an uninitialized or third-party repo.
 - Update only after checks pass or when wrapping up (never mid-debugging), when the user asks for a handover, or after significant changes: architecture/design decisions, new/modified features, schema/API changes, config/infra/server/cloud changes, root-cause bug fixes, or unresolved blockers.
 - Prune resolved blockers and outdated completed items when updating so the file stays genuinely under ~150 lines over time.
-- **Auto-learn in initialized repos:** Without waiting to be asked, log a 1-line **Solved Gotcha** (`[YYYY-MM-DD] symptom -> root cause -> fix / dead end`, no secrets) whenever you recover from a non-obvious bug/repo trap or receive a repeatable repo-specific user correction — in `.agents/rules/local.md` (machine/private; rotate past ~15 KB) or `GEMINI.md` **Lessons already paid for** (project-wide), **only** if that file already exists (skip trivial typos and one-offs).
+- **Auto-learn in initialized repos:** Without waiting to be asked, log a 1-line **Solved Gotcha** (`[YYYY-MM-DD] symptom -> root cause -> fix / dead end`, no secrets) whenever you recover from a non-obvious bug/repo trap or receive a repeatable repo-specific user correction — in `.agents/rules/local.md` (machine/private; rotate past ~15 KB) or `GEMINI.md` / `.agents/rules/project.md` **Lessons already paid for** (project-wide), **only** if that file already exists (skip trivial typos and one-offs).
 - **Do NOT** update it for minor Q&A, quick lookups, or trivial edits.
 
 ## Required sections
@@ -54,11 +54,15 @@ Maintain reusable project runbooks under `.agents/skills/<name>/SKILL.md` automa
 
 ---
 
-# Verification Before Completion
+# Verification & Evidence
 
-Never claim a bug is fixed, tests pass, or a change is complete without fresh verification evidence observed **after** the final edit.
+Never guess facts you can inspect, and never claim a bug is fixed, tests pass, or a change is complete without fresh verification evidence observed **after** the final edit.
 
-## Rules
+## Evidence Before Claims
+- **Inspect before asserting or editing:** Read the relevant file, symbol, config, or command output before editing or stating how code/tools behave — never guess file paths, line numbers, API signatures, or CLI flags.
+- **Prove root causes:** For bugs, confirm the failure or trace the exact cause in code/logs before patching; when requirements or intent are genuinely ambiguous, ask instead of assuming silently.
+
+## Verification Before Completion
 - **Run before claiming:** After finishing edits to code, scripts, or configs, run the relevant read-only verification command in the current turn and check its actual exit code and output before reporting success.
 - **Prefer `./check.sh` / `./check.ps1`:** If `./check.sh` (or `./check.ps1` on Windows) exists in the repo root, run it before wrapping up (or run the narrowest targeted test/lint/build command during iteration, then the repo check script at the end). If neither exists, run the repo's appropriate native check (tests, linter, typecheck, `bash -n`, `terraform validate`, etc.).
 - **No stale passes:** Any edit made *after* a passing run invalidates that pass — re-run the check before declaring completion (updating `HANDOVER.md` after code checks pass does not invalidate code verification).

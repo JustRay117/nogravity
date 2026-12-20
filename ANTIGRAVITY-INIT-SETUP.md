@@ -13,13 +13,13 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 | **Global rules & skills** | `~/.gemini/config/plugins/nogravity/` *(plugin)* or<br>`~/.gemini/config/rules/` & `skills/` *(Windows: `%USERPROFILE%\.gemini\config\`)* | Every project on this machine | Universal agent rules (`trigger: always_on`), `/init-agent-setup`, and optional deterministic hooks (`hooks.json`). |
 | **Project files** | `<repo>/GEMINI.md`<br>`<repo>/HANDOVER.md`<br>`<repo>/.agents/`<br>`<repo>/check.sh` *(or `check.ps1`)* | Single repository | Project-specific memory, rules, runbooks, verification checks, and private local metadata. Workspace rules override global rules on conflict. |
 
-### Global Rules Active in Every Project (`~7.2 KB` core / `~9.5 KB` with both optional rules)
+### Global Rules Active in Every Project (`~7.7 KB` core / `~10.0 KB` with both optional rules)
 
 | File | Size | Trigger | What it enforces |
 | --- | ---: | --- | --- |
-| `~/.gemini/config/rules/handover.md` | ~3.2 KB | `always_on` | Read `HANDOVER.md` when starting or resuming project work (skip pure Q&A; check staleness via `git log -n 1 --format=%h -- HANDOVER.md` when tracked & clean, Header fallback when untracked/ignored/modified, skipping git checks outside a git work tree); update only when it already exists (or user asks), after checks pass or wrap-up (<150 lines, pruned, excluded via git `info/exclude` by default or tracked/gitignored per repo setup, automatic 1-line **Solved Gotcha** logging on non-obvious recoveries or repeatable repo-specific corrections into existing `local.md` / `GEMINI.md`, no secrets). |
+| `~/.gemini/config/rules/handover.md` | ~3.2 KB | `always_on` | Read `HANDOVER.md` when starting or resuming project work (skip pure Q&A; check staleness via `git log -n 1 --format=%h -- HANDOVER.md` when tracked & clean, Header fallback when untracked/ignored/modified, skipping git checks outside a git work tree); update only when it already exists (or user asks), after checks pass or wrap-up (<150 lines, pruned, excluded via git `info/exclude` by default or tracked/gitignored per repo setup, automatic 1-line **Solved Gotcha** logging on non-obvious recoveries or repeatable repo-specific corrections into existing `local.md` / `GEMINI.md` / `.agents/rules/project.md`, no secrets). |
 | `~/.gemini/config/rules/skills-policy.md` | ~1.9 KB | `always_on` | Auto-create/update `.agents/skills/<name>/SKILL.md` only in initialized repos (`.agents/skills/` alongside `GEMINI.md`, `HANDOVER.md`, or `.agents/rules/local.md`, excluding inspected/patched third-party repos) or when user asks, and only when workflow is multi-step (3+), project-specific, and repeatable; never `git add`/commit before user review; no secrets or real server names/IPs. |
-| `~/.gemini/config/rules/verification.md` | ~2.0 KB | `always_on` | Require fresh verification output after the final edit before claiming code, scripts, or configs are fixed/complete (prefer `./check.sh` or `./check.ps1` on Windows, no stale passes — post-check `HANDOVER.md` edits don't invalidate code verification, concise summary, all-`SKIP` exit `0` counts as unverified, non-destructive, skip non-code and pure prose/markdown turns). |
+| `~/.gemini/config/rules/verification.md` | ~2.6 KB | `always_on` | Require observed evidence before making claims or edits (inspect files/symbols/configs, prove bug root causes, ask when ambiguous) and fresh verification output after the final edit before claiming code, scripts, or configs are fixed/complete (prefer `./check.sh` or `./check.ps1` on Windows, no stale passes — post-check `HANDOVER.md` edits don't invalidate code verification, concise summary, all-`SKIP` exit `0` counts as unverified, non-destructive, skip non-code and pure prose/markdown turns). |
 | `~/.gemini/config/rules/graphify.md` *(optional)* | ~1.0 KB | `always_on` | When `graphify-out/graph.json` exists (noting `graphify-out/` is typically gitignored), query it first (`def`, `callers`, `callees`, `chain`, `outline`, `query`); falls back to `grep` / `read_file` if `graphify` is missing, errors, misses uncommitted symbols, or returns stale results/line numbers. Optional if `/init-agent-setup` scaffolds `.agents/rules/graphify.md` per-repo. |
 | `~/.gemini/config/rules/git-commands.md` *(optional)* | ~1.3 KB | `always_on` | Keep read-only git commands (`status`, `diff`, `log`, `show`, `rev-parse`, `ls-files`, `check-ignore`, `tag -l`, `branch --list`/`--show-current`, `remote -v`, `config --get`/`--list`) sandboxed; run any other git command writing `.git/` or using the network (plus non-git writes to hooks/`info/exclude`) directly with `BypassSandbox: true`; separate prefix-matchable commands from workspace root (no `&&`, no `cd <dir> &&`, avoid unnecessary `git -C`). |
 
@@ -145,7 +145,7 @@ Maintain a single concise handover file at `HANDOVER.md` (repo root — excluded
 - **Only** update `HANDOVER.md` when it already exists (or the user explicitly asks to create it) — never auto-create `HANDOVER.md` in an uninitialized or third-party repo.
 - Update only after checks pass or when wrapping up (never mid-debugging), when the user asks for a handover, or after significant changes: architecture/design decisions, new/modified features, schema/API changes, config/infra/server/cloud changes, root-cause bug fixes, or unresolved blockers.
 - Prune resolved blockers and outdated completed items when updating so the file stays genuinely under ~150 lines over time.
-- **Auto-learn in initialized repos:** Without waiting to be asked, log a 1-line **Solved Gotcha** (`[YYYY-MM-DD] symptom -> root cause -> fix / dead end`, no secrets) whenever you recover from a non-obvious bug/repo trap or receive a repeatable repo-specific user correction — in `.agents/rules/local.md` (machine/private; rotate past ~15 KB) or `GEMINI.md` **Lessons already paid for** (project-wide), **only** if that file already exists (skip trivial typos and one-offs).
+- **Auto-learn in initialized repos:** Without waiting to be asked, log a 1-line **Solved Gotcha** (`[YYYY-MM-DD] symptom -> root cause -> fix / dead end`, no secrets) whenever you recover from a non-obvious bug/repo trap or receive a repeatable repo-specific user correction — in `.agents/rules/local.md` (machine/private; rotate past ~15 KB) or `GEMINI.md` / `.agents/rules/project.md` **Lessons already paid for** (project-wide), **only** if that file already exists (skip trivial typos and one-offs).
 - **Do NOT** update it for minor Q&A, quick lookups, or trivial edits.
 
 ## Required sections
@@ -235,14 +235,18 @@ On this machine, the terminal sandbox mounts `.git/` read-only and blocks networ
 ````markdown
 ---
 trigger: always_on
-description: Require fresh, observed verification output after the final edit before claiming any code, config, or infra change is fixed or complete.
+description: Require observed evidence before making claims or edits, and fresh verification output after the final edit before claiming any change is fixed or complete.
 ---
 
-# Verification Before Completion
+# Verification & Evidence
 
-Never claim a bug is fixed, tests pass, or a change is complete without fresh verification evidence observed **after** the final edit.
+Never guess facts you can inspect, and never claim a bug is fixed, tests pass, or a change is complete without fresh verification evidence observed **after** the final edit.
 
-## Rules
+## Evidence Before Claims
+- **Inspect before asserting or editing:** Read the relevant file, symbol, config, or command output before editing or stating how code/tools behave — never guess file paths, line numbers, API signatures, or CLI flags.
+- **Prove root causes:** For bugs, confirm the failure or trace the exact cause in code/logs before patching; when requirements or intent are genuinely ambiguous, ask instead of assuming silently.
+
+## Verification Before Completion
 - **Run before claiming:** After finishing edits to code, scripts, or configs, run the relevant read-only verification command in the current turn and check its actual exit code and output before reporting success.
 - **Prefer `./check.sh` / `./check.ps1`:** If `./check.sh` (or `./check.ps1` on Windows) exists in the repo root, run it before wrapping up (or run the narrowest targeted test/lint/build command during iteration, then the repo check script at the end). If neither exists, run the repo's appropriate native check (tests, linter, typecheck, `bash -n`, `terraform validate`, etc.).
 - **No stale passes:** Any edit made *after* a passing run invalidates that pass — re-run the check before declaring completion (updating `HANDOVER.md` after code checks pass does not invalidate code verification).

@@ -63,20 +63,21 @@ if (state.dirtyFiles && state.dirtyFiles.length > 0) {
 
 // Priority 2: repo-scoped automatic learning reflection after verified recovery in initialized repos.
 if (state.recoveredAfterFailure && !state.learnedThisCycle && !state.reflectionNudged) {
-  const { hasLocalMd, hasGeminiMd } = detectLearningTargets(cwd);
-  if (!hasLocalMd && !hasGeminiMd) {
+  const { hasLocalMd, hasGeminiMd, hasProjectMd } = detectLearningTargets(cwd);
+  if (!hasLocalMd && !hasGeminiMd && !hasProjectMd) {
     allowStop();
   }
 
   const failureCount = state.failureCount || 1;
   const cmdSummary = (state.failedCommands || []).slice(0, 3).join("; ");
   const cmdNote = cmdSummary ? ` (${cmdSummary})` : "";
+  const projectFile = hasGeminiMd ? "`GEMINI.md`" : hasProjectMd ? "`.agents/rules/project.md`" : "";
   const targetNote =
-    hasLocalMd && hasGeminiMd
-      ? "`.agents/rules/local.md` (machine/local) or `GEMINI.md` (**Lessons already paid for**, project-wide)"
+    hasLocalMd && projectFile
+      ? `\`.agents/rules/local.md\` (machine/local) or ${projectFile} (**Lessons already paid for**, project-wide)`
       : hasLocalMd
         ? "`.agents/rules/local.md`"
-        : "`GEMINI.md` (**Lessons already paid for**)";
+        : `${projectFile} (**Lessons already paid for**)`;
 
   // Reset cycle before nudging so skipping a trivial failure never re-triggers later.
   state.reflectionNudged = true;

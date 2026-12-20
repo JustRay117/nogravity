@@ -1,13 +1,17 @@
 ---
 trigger: always_on
-description: Require fresh, observed verification output after the final edit before claiming any code, config, or infra change is fixed or complete.
+description: Require observed evidence before making claims or edits, and fresh verification output after the final edit before claiming any change is fixed or complete.
 ---
 
-# Verification Before Completion
+# Verification & Evidence
 
-Never claim a bug is fixed, tests pass, or a change is complete without fresh verification evidence observed **after** the final edit.
+Never guess facts you can inspect, and never claim a bug is fixed, tests pass, or a change is complete without fresh verification evidence observed **after** the final edit.
 
-## Rules
+## Evidence Before Claims
+- **Inspect before asserting or editing:** Read the relevant file, symbol, config, or command output before editing or stating how code/tools behave — never guess file paths, line numbers, API signatures, or CLI flags.
+- **Prove root causes:** For bugs, confirm the failure or trace the exact cause in code/logs before patching; when requirements or intent are genuinely ambiguous, ask instead of assuming silently.
+
+## Verification Before Completion
 - **Run before claiming:** After finishing edits to code, scripts, or configs, run the relevant read-only verification command in the current turn and check its actual exit code and output before reporting success.
 - **Prefer `./check.sh` / `./check.ps1`:** If `./check.sh` (or `./check.ps1` on Windows) exists in the repo root, run it before wrapping up (or run the narrowest targeted test/lint/build command during iteration, then the repo check script at the end). If neither exists, run the repo's appropriate native check (tests, linter, typecheck, `bash -n`, `terraform validate`, etc.).
 - **No stale passes:** Any edit made *after* a passing run invalidates that pass — re-run the check before declaring completion (updating `HANDOVER.md` after code checks pass does not invalidate code verification).

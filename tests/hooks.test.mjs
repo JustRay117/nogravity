@@ -50,6 +50,27 @@ test("pre-tool denies raw secrets in HANDOVER.md and .agents/rules/local.md", ()
   });
   assert.equal(r2.decision, "deny");
   assert.match(r2.reason, /GitHub token/);
+
+  // Credential-bearing DB/cache connection URLs (including @ inside password and empty-user Redis auth)
+  for (const url of [
+    "postgres://admin:S3cr3tPass99@db.prod.internal:5432/app",
+    "postgresql://app:p@ssw0rd99@localhost:5432/mydb",
+    "mongodb+srv://svc:k9f8a7s6d5f4@cluster0.example.mongodb.net/prod",
+    "redis://:r3d1sAuth99@cache.internal:6379/0",
+    "mysql://root:hunter2@127.0.0.1:3306/app",
+  ]) {
+    const res = runHook("hooks/pre-tool.mjs", {
+      toolCall: {
+        name: "write_file",
+        args: {
+          Path: "/repo/.agents/rules/local.md",
+          Content: `DATABASE_URL=${url}\n`,
+        },
+      },
+    });
+    assert.equal(res.decision, "deny", `Expected deny for: ${url}`);
+    assert.match(res.reason, /credential-bearing connection URL/);
+  }
 });
 
 test("pre-tool allows safe memory writes and non-memory source writes", () => {
@@ -58,7 +79,15 @@ test("pre-tool allows safe memory writes and non-memory source writes", () => {
       name: "write_file",
       args: {
         Path: "/repo/.agents/rules/local.md",
-        Content: "Host: app-staging-01 (use .env for secrets)\n",
+        Content: [
+          "Host: app-staging-01 (use .env for secrets)",
+          "Example: postgres://<user>:<pass>@localhost:5432/app",
+          "Env: postgresql://${DB_USER}:${DB_PASS}@localhost:5432/app",
+          "Shell: postgres://$DB_USER:$DB_PASS@localhost:5432/app",
+          "Win: postgres://app:%DB_PASS%@localhost:5432/app",
+          "Doc: redis://:password@localhost:6379/0 and mysql://user:***@host/db",
+          "NoAuth: postgres://localhost:5432/mydb",
+        ].join("\n"),
       },
     },
   });
@@ -730,18 +759,27 @@ test("auto-learning: ignores probe commands, skips nudge after proactive learnin
     });
     assert.equal(stopProactive.decision, "allow");
 
-    // 3. Secrets inside failed command strings are redacted in reflection nudge
+    // 3. Secrets inside failed command strings (env vars and DB connection URLs) are redacted in reflection nudge
     const convSecret = "conv-secret-1";
     const fakeAwsKey = "AKIA" + "IOSFODNN7EXAMPLE";
-    for (let i = 0; i < 2; i++) {
-      runHook("hooks/post-tool.mjs", {
-        conversationId: convSecret,
-        cwd: repoDir,
-        artifactDirectoryPath: artifactDir,
-        error: "exit status 1",
-        toolCall: { name: "run_command", args: { CommandLine: `AWS_ACCESS_KEY_ID=${fakeAwsKey} deploy.sh` } },
-      });
-    }
+    const fakeDbPass = "Sup3rS3cr3tDbPass";
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convSecret,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      error: "exit status 1",
+      toolCall: { name: "run_command", args: { CommandLine: `AWS_ACCESS_KEY_ID=${fakeAwsKey} deploy.sh` } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convSecret,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      error: "exit status 1",
+      toolCall: {
+        name: "run_command",
+        args: { CommandLine: `psql postgres://admin:${fakeDbPass}@db.internal:5432/app -c "SELECT 1"` },
+      },
+    });
     runHook("hooks/post-tool.mjs", {
       conversationId: convSecret,
       cwd: repoDir,
@@ -757,9 +795,118 @@ test("auto-learning: ignores probe commands, skips nudge after proactive learnin
     });
     assert.equal(stopSecret.decision, "continue");
     assert.doesNotMatch(stopSecret.reason, new RegExp(fakeAwsKey));
-    assert.match(stopSecret.reason, /\[redacted\]/);
+    assert.doesNotMatch(stopSecret.reason, new RegExp(fakeDbPass));
+    assert.match(stopSecret.reason, /deploy\.sh \[redacted\]/);
+    assert.match(stopSecret.reason, /psql \[redacted\]/);
   } finally {
     fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(artifactDir, { recursive: true, force: true });
+  }
+});
+
+test("auto-learning: supports .agents/rules/project.md targets and proactive writes in plugin repos", () => {
+  const pluginRepo = makeTempDir("nogravity-learn-plugin-");
+  const artifactDir = makeTempDir("nogravity-learn-art-4-");
+  try {
+    fs.mkdirSync(path.join(pluginRepo, ".agents", "rules"), { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginRepo, ".agents", "rules", "project.md"),
+      "---\ntrigger: always_on\ndescription: project\n---\n# Project\n"
+    );
+
+    // 1. project.md-only repo nudges naming .agents/rules/project.md
+    const convProject = "conv-project-1";
+    for (let i = 0; i < 2; i++) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convProject,
+        cwd: pluginRepo,
+        artifactDirectoryPath: artifactDir,
+        error: "exit status 1",
+        toolCall: { name: "run_command", args: { CommandLine: "agy plugin validate . --strict" } },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convProject,
+      cwd: pluginRepo,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "agy plugin validate . --strict" } },
+    });
+    const stopProject = runHook("hooks/stop-verify.mjs", {
+      conversationId: convProject,
+      cwd: pluginRepo,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopProject.decision, "continue");
+    assert.match(stopProject.reason, /nogravity auto-learning reflection/);
+    assert.match(stopProject.reason, /\.agents\/rules\/project\.md/);
+
+    // 2. Proactive edit to .agents/rules/project.md suppresses redundant nudge
+    const convProactive = "conv-project-2";
+    for (let i = 0; i < 2; i++) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convProactive,
+        cwd: pluginRepo,
+        artifactDirectoryPath: artifactDir,
+        error: "exit status 1",
+        toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convProactive,
+      cwd: pluginRepo,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convProactive,
+      cwd: pluginRepo,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "edit_file", args: { Path: path.join(pluginRepo, ".agents", "rules", "project.md") } },
+    });
+    const stopProactive = runHook("hooks/stop-verify.mjs", {
+      conversationId: convProactive,
+      cwd: pluginRepo,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopProactive.decision, "allow");
+
+    // 3. Both local.md and project.md present -> nudge names both
+    fs.writeFileSync(
+      path.join(pluginRepo, ".agents", "rules", "local.md"),
+      "---\ntrigger: model_decision\ndescription: local\n---\n"
+    );
+    const convBoth = "conv-project-3";
+    for (let i = 0; i < 2; i++) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convBoth,
+        cwd: pluginRepo,
+        artifactDirectoryPath: artifactDir,
+        error: "exit status 1",
+        toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convBoth,
+      cwd: pluginRepo,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopBoth = runHook("hooks/stop-verify.mjs", {
+      conversationId: convBoth,
+      cwd: pluginRepo,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopBoth.decision, "continue");
+    assert.match(stopBoth.reason, /\.agents\/rules\/local\.md/);
+    assert.match(stopBoth.reason, /\.agents\/rules\/project\.md/);
+  } finally {
+    fs.rmSync(pluginRepo, { recursive: true, force: true });
     fs.rmSync(artifactDir, { recursive: true, force: true });
   }
 });

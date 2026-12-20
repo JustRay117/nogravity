@@ -76,6 +76,12 @@ const SECRET_PATTERNS = [
   },
 ];
 
+const CONNECTION_URL_RE =
+  /\b(?:postgres(?:ql)?|mysql2?|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver|clickhouse):\/\/([^/\s:@]*):([^\s/]+)@[^\s/@]+/gi;
+
+const PLACEHOLDER_PASS_RE =
+  /^(?:<[^>]+>|\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%|\{\{[^}]+\}\}|\*+|\.+|x+|pass(?:word)?|pwd|secret|token|changeme|placeholder|redacted|example|your[_-]?(?:pass(?:word)?|secret|token)(?:[_-]?here)?)$/i;
+
 const VERIFICATION_PATTERNS = [
   /(^|[\s&|;(\\/])(?:\.[/\\])?check\.(?:sh|ps1)\b/i,
   /\b(?:pytest|py\.test|pyflakes|flake8|mypy|pyright|ruff\s+check)\b/i,
@@ -319,9 +325,16 @@ export function extractCommand(args = {}) {
 }
 
 export function detectSecret(text) {
+  const str = String(text || "");
   for (const entry of SECRET_PATTERNS) {
-    if (entry.regex.test(text)) {
+    if (entry.regex.test(str)) {
       return entry.label;
+    }
+  }
+  for (const match of str.matchAll(CONNECTION_URL_RE)) {
+    const pass = match[2] || "";
+    if (pass && !PLACEHOLDER_PASS_RE.test(pass)) {
+      return "credential-bearing connection URL";
     }
   }
   return null;
@@ -458,7 +471,14 @@ export function isLearningTargetFile(filePath, cwd) {
   const rel = cwd
     ? normalizePath(path.relative(path.resolve(cwd), path.resolve(cwd, filePath))).toLowerCase()
     : norm;
-  if (rel === ".agents/rules/local.md" || norm.endsWith("/.agents/rules/local.md")) return true;
+  if (
+    rel === ".agents/rules/local.md" ||
+    norm.endsWith("/.agents/rules/local.md") ||
+    rel === ".agents/rules/project.md" ||
+    norm.endsWith("/.agents/rules/project.md")
+  ) {
+    return true;
+  }
   if (rel === "gemini.md" || rel === "agents.md" || rel === "claude.md") return true;
   if (/^(?:.*\/)?\.agents\/skills\/[^/]+\/skill\.md$/.test(rel)) return true;
   return false;
@@ -466,11 +486,12 @@ export function isLearningTargetFile(filePath, cwd) {
 
 export function detectLearningTargets(cwd) {
   if (!cwd) {
-    return { hasLocalMd: false, hasGeminiMd: false };
+    return { hasLocalMd: false, hasGeminiMd: false, hasProjectMd: false };
   }
   const hasLocalMd = fs.existsSync(path.join(cwd, ".agents", "rules", "local.md"));
   const hasGeminiMd = fs.existsSync(path.join(cwd, "GEMINI.md"));
-  return { hasLocalMd, hasGeminiMd };
+  const hasProjectMd = fs.existsSync(path.join(cwd, ".agents", "rules", "project.md"));
+  return { hasLocalMd, hasGeminiMd, hasProjectMd };
 }
 
 export function splitShellSegments(command) {
