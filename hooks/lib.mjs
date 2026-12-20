@@ -150,6 +150,49 @@ const SUDO_VALUE_FLAGS = new Set(["-u", "-g", "-h", "-p", "-C", "-T"]);
 const SUBSHELL_CMDS = new Set(["sh", "bash", "zsh", "dash", "ksh", "powershell", "pwsh", "cmd"]);
 const DB_CLI_CMDS = new Set(["psql", "mysql", "mariadb", "sqlite3", "sqlcmd", "mongosh", "redis-cli"]);
 const RM_WIN_CMDS = new Set(["remove-item", "ri", "del", "erase", "rd", "rmdir"]);
+const PROBE_CMDS = new Set([
+  "grep",
+  "egrep",
+  "fgrep",
+  "rg",
+  "ag",
+  "ack",
+  "findstr",
+  "select-string",
+  "which",
+  "where",
+  "command",
+  "type",
+  "test",
+  "[",
+  "[[",
+  "diff",
+  "cmp",
+  "ls",
+  "dir",
+  "stat",
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "find",
+  "get-command",
+  "get-childitem",
+  "test-path",
+]);
+const PROBE_GIT_SUBCMDS = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "rev-parse",
+  "ls-files",
+  "check-ignore",
+  "show-ref",
+  "cat-file",
+  "symbolic-ref",
+  "merge-base",
+]);
 
 export async function readStdinJson() {
   const chunks = [];
@@ -351,6 +394,83 @@ export function isVerificationCommand(command) {
   if (!cmd) return false;
   if (MUTATING_VERIFY_FLAGS.test(cmd)) return false;
   return VERIFICATION_PATTERNS.some((re) => re.test(cmd));
+}
+
+export function isIgnorableProbeCommand(command) {
+  const segments = splitShellSegments(command);
+  if (segments.length === 0) return true;
+  for (const rawSeg of segments) {
+    const seg = stripLeadingWrappers(rawSeg);
+    if (seg.length === 0) continue;
+    const base = cmdBasename(seg[0]);
+    if (PROBE_CMDS.has(base)) continue;
+    if (base === "git") {
+      const args = seg.slice(1);
+      let i = 0;
+      while (i < args.length) {
+        const tok = args[i];
+        if (GIT_VALUE_FLAGS.has(tok)) {
+          i += 2;
+          continue;
+        }
+        if (tok.startsWith("-")) {
+          i++;
+          continue;
+        }
+        break;
+      }
+      const sub = (args[i] || "").toLowerCase();
+      const rest = args.slice(i + 1);
+      if (PROBE_GIT_SUBCMDS.has(sub)) continue;
+      if (sub === "config" && rest.some((t) => t === "--get" || t === "--list" || t === "-l")) continue;
+      if (sub === "branch" && rest.some((t) => t === "--list" || t === "--show-current")) continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+const SENSITIVE_ASSIGNMENT_RE =
+  /\b[A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|ACCESS_KEY|PRIVATE_KEY)[A-Za-z0-9_]*=\S+/i;
+
+export function summarizeCommand(command) {
+  const clean = String(command || "").replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  if (detectSecret(clean) || SENSITIVE_ASSIGNMENT_RE.test(clean)) {
+    const firstSeg = splitShellSegments(clean)[0] || [];
+    const stripped = stripLeadingWrappers(firstSeg);
+    const exe =
+      stripped[0] &&
+      !detectSecret(stripped[0]) &&
+      !SENSITIVE_ASSIGNMENT_RE.test(stripped[0]) &&
+      !stripped[0].includes("=")
+        ? stripped[0]
+        : "command";
+    return `${exe} [redacted]`;
+  }
+  return clean.length > 72 ? `${clean.slice(0, 69)}...` : clean;
+}
+
+export function isLearningTargetFile(filePath, cwd) {
+  if (!filePath) return false;
+  if (cwd && !isInsideDir(filePath, cwd)) return false;
+  const norm = normalizePath(filePath).toLowerCase();
+  const rel = cwd
+    ? normalizePath(path.relative(path.resolve(cwd), path.resolve(cwd, filePath))).toLowerCase()
+    : norm;
+  if (rel === ".agents/rules/local.md" || norm.endsWith("/.agents/rules/local.md")) return true;
+  if (rel === "gemini.md" || rel === "agents.md" || rel === "claude.md") return true;
+  if (/^(?:.*\/)?\.agents\/skills\/[^/]+\/skill\.md$/.test(rel)) return true;
+  return false;
+}
+
+export function detectLearningTargets(cwd) {
+  if (!cwd) {
+    return { hasLocalMd: false, hasGeminiMd: false };
+  }
+  const hasLocalMd = fs.existsSync(path.join(cwd, ".agents", "rules", "local.md"));
+  const hasGeminiMd = fs.existsSync(path.join(cwd, "GEMINI.md"));
+  return { hasLocalMd, hasGeminiMd };
 }
 
 export function splitShellSegments(command) {
@@ -680,16 +800,34 @@ export function getStateFile(payload = {}) {
   return path.join(os.tmpdir(), "nogravity-hooks", `${convId}.json`);
 }
 
+export function defaultState() {
+  return {
+    dirtyFiles: [],
+    failedCommands: [],
+    failureCount: 0,
+    failedAfterEdit: false,
+    recoveredAfterFailure: false,
+    learnedThisCycle: false,
+    reflectionNudged: false,
+    updatedAt: 0,
+  };
+}
+
 export function readState(stateFile) {
   try {
     const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8"));
     if (parsed && Array.isArray(parsed.dirtyFiles)) {
-      return parsed;
+      return {
+        ...defaultState(),
+        ...parsed,
+        dirtyFiles: parsed.dirtyFiles,
+        failedCommands: Array.isArray(parsed.failedCommands) ? parsed.failedCommands : [],
+      };
     }
   } catch {
     // Missing or unreadable state starts clean.
   }
-  return { dirtyFiles: [], updatedAt: 0 };
+  return defaultState();
 }
 
 export function writeState(stateFile, state) {

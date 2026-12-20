@@ -2,10 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   detectClientProtocol,
+  detectLearningTargets,
   getStateFile,
   readState,
   readStdinJson,
   writeJson,
+  writeState,
 } from "./lib.mjs";
 
 const payload = await readStdinJson();
@@ -13,6 +15,15 @@ const protocol = detectClientProtocol(payload);
 
 function allowStop() {
   writeJson(protocol === "claude" ? {} : { decision: "allow" });
+  process.exit(0);
+}
+
+function continueStop(reason) {
+  if (protocol === "claude") {
+    writeJson({ decision: "block", reason });
+  } else {
+    writeJson({ decision: "continue", reason });
+  }
   process.exit(0);
 }
 
@@ -27,37 +38,62 @@ if (protocol === "claude") {
 
 const stateFile = getStateFile(payload);
 const state = readState(stateFile);
-
-if (!state.dirtyFiles || state.dirtyFiles.length === 0) {
-  allowStop();
-}
-
 const cwd = payload.cwd || (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : "");
-let preferredCheck = "the relevant read-only verification command";
-if (cwd) {
-  const hasPs1 = fs.existsSync(path.join(cwd, "check.ps1"));
-  const hasSh = fs.existsSync(path.join(cwd, "check.sh"));
-  if (process.platform === "win32" && hasPs1) {
-    preferredCheck = "./check.ps1";
-  } else if (hasSh) {
-    preferredCheck = "./check.sh";
-  } else if (hasPs1) {
-    preferredCheck = "./check.ps1";
+
+// Priority 1: verification guard whenever code/config edits remain unverified.
+if (state.dirtyFiles && state.dirtyFiles.length > 0) {
+  let preferredCheck = "the relevant read-only verification command";
+  if (cwd) {
+    const hasPs1 = fs.existsSync(path.join(cwd, "check.ps1"));
+    const hasSh = fs.existsSync(path.join(cwd, "check.sh"));
+    if (process.platform === "win32" && hasPs1) {
+      preferredCheck = "./check.ps1";
+    } else if (hasSh) {
+      preferredCheck = "./check.sh";
+    } else if (hasPs1) {
+      preferredCheck = "./check.ps1";
+    }
   }
+
+  const sample = state.dirtyFiles.slice(0, 4).join(", ");
+  const extra = state.dirtyFiles.length > 4 ? ` (+${state.dirtyFiles.length - 4} more)` : "";
+  const reason = `nogravity verification guard: ${state.dirtyFiles.length} code/config file(s) (${sample}${extra}) were edited after the last passing verification run. Run ${preferredCheck} and inspect its output before completing — or explicitly state what could not be verified and why.`;
+  continueStop(reason);
 }
 
-const sample = state.dirtyFiles.slice(0, 4).join(", ");
-const extra = state.dirtyFiles.length > 4 ? ` (+${state.dirtyFiles.length - 4} more)` : "";
-const reason = `nogravity verification guard: ${state.dirtyFiles.length} code/config file(s) (${sample}${extra}) were edited after the last passing verification run. Run ${preferredCheck} and inspect its output before completing — or explicitly state what could not be verified and why.`;
+// Priority 2: repo-scoped automatic learning reflection after verified recovery in initialized repos.
+if (state.recoveredAfterFailure && !state.learnedThisCycle && !state.reflectionNudged) {
+  const { hasLocalMd, hasGeminiMd } = detectLearningTargets(cwd);
+  if (!hasLocalMd && !hasGeminiMd) {
+    allowStop();
+  }
 
-if (protocol === "claude") {
-  writeJson({
-    decision: "block",
-    reason,
-  });
-} else {
-  writeJson({
-    decision: "continue",
-    reason,
-  });
+  const failureCount = state.failureCount || 1;
+  const cmdSummary = (state.failedCommands || []).slice(0, 3).join("; ");
+  const cmdNote = cmdSummary ? ` (${cmdSummary})` : "";
+  const targetNote =
+    hasLocalMd && hasGeminiMd
+      ? "`.agents/rules/local.md` (machine/local) or `GEMINI.md` (**Lessons already paid for**, project-wide)"
+      : hasLocalMd
+        ? "`.agents/rules/local.md`"
+        : "`GEMINI.md` (**Lessons already paid for**)";
+
+  // Reset cycle before nudging so skipping a trivial failure never re-triggers later.
+  state.reflectionNudged = true;
+  state.recoveredAfterFailure = false;
+  state.failureCount = 0;
+  state.failedAfterEdit = false;
+  state.failedCommands = [];
+  state.updatedAt = Date.now();
+  writeState(stateFile, state);
+
+  const reason =
+    `nogravity auto-learning reflection: this session recovered after ${failureCount} failed command(s)${cmdNote}. ` +
+    `If a non-obvious root cause, repo quirk, or dead end was uncovered, log a concise 1-line Solved Gotcha ` +
+    `(\`[YYYY-MM-DD] symptom -> root cause -> fix / dead end\`, no secrets) in ${targetNote}` +
+    ` (or update an existing \`.agents/skills/\` runbook if it changed a repeatable workflow). ` +
+    `If the failure was just a trivial typo or transient glitch, skip writing and finish your reply.`;
+  continueStop(reason);
 }
+
+allowStop();

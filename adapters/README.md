@@ -7,8 +7,8 @@ The hook scripts auto-detect the host client protocol at runtime:
 - **Antigravity:** reads `toolCall`, `conversationId`, `terminationReason`, `continuationActive` and emits `{"decision": "allow" | "deny" | "ask" | "continue", "reason": ...}`.
 - **Claude Code & OpenAI Codex CLI:** reads `hook_event_name`, `tool_name`, `tool_input`, `tool_response`, `session_id`, `stop_hook_active` and emits:
   - `PreToolUse`: `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny" | "ask", "permissionDecisionReason": "..."}}` (or `{}` when no guardrail trips, so normal client permission prompts are never bypassed).
-  - `PostToolUse`: `{}` (tracks edited code files and clears them only on passing read-only verification commands).
-  - `Stop`: `{"decision": "block", "reason": "..."}` once when code edits remain unverified, or `{}` when clean / when `stop_hook_active` is `true`.
+  - `PostToolUse`: `{}` (tracks edited code files, clears them only on passing read-only verification commands, and tracks non-probe shell failure → recovery cycles).
+  - `Stop`: `{"decision": "block", "reason": "..."}` once when code edits remain unverified—or once for repo-scoped auto-learning reflection after verified failure recovery in initialized repos (`.agents/rules/local.md` or `GEMINI.md` present)—or `{}` when clean / when `stop_hook_active` is `true`.
 
 `adapters/` is never copied into Antigravity's plugin install, so Antigravity users pay zero extra bytes.
 

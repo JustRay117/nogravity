@@ -479,3 +479,352 @@ test("dual-protocol support works for Claude Code and Codex payloads (PreToolUse
     fs.rmSync(statePath, { force: true });
   }
 });
+
+test("auto-learning: verification takes priority, then nudges once after verified recovery in initialized repo without looping", () => {
+  const repoDir = makeTempDir("nogravity-learn-1-");
+  const artifactDir = makeTempDir("nogravity-learn-art-1-");
+  const convId = "conv-learn-1";
+  try {
+    fs.mkdirSync(path.join(repoDir, ".agents", "rules"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, ".agents", "rules", "local.md"), "---\ntrigger: model_decision\ndescription: local\n---\n");
+    fs.writeFileSync(path.join(repoDir, "check.sh"), "#!/usr/bin/env bash\nexit 0\n");
+
+    // 1. Edit code -> verification fails -> Stop prioritizes verification guard
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convId,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "edit_file", args: { Path: path.join(repoDir, "src", "app.ts") } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convId,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      error: "exit status 1",
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopVerifyFirst = runHook("hooks/stop-verify.mjs", {
+      conversationId: convId,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopVerifyFirst.decision, "continue");
+    assert.match(stopVerifyFirst.reason, /nogravity verification guard/);
+
+    // 2. Fix code -> verification passes -> Stop fires 1-shot auto-learning reflection
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convId,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "edit_file", args: { Path: path.join(repoDir, "src", "app.ts") } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convId,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopLearn = runHook("hooks/stop-verify.mjs", {
+      conversationId: convId,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopLearn.decision, "continue");
+    assert.match(stopLearn.reason, /nogravity auto-learning reflection/);
+    assert.match(stopLearn.reason, /\.agents\/rules\/local\.md/);
+    assert.match(stopLearn.reason, /\.\/check\.sh/);
+
+    // 3. If agent skips writing (trivial typo), next Stop allows cleanly and subsequent passing checks do not re-trigger
+    const stopAfterSkip = runHook("hooks/stop-verify.mjs", {
+      conversationId: convId,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopAfterSkip.decision, "allow");
+
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convId,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopStillClean = runHook("hooks/stop-verify.mjs", {
+      conversationId: convId,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopStillClean.decision, "allow");
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(artifactDir, { recursive: true, force: true });
+  }
+});
+
+test("auto-learning: handles GEMINI.md-only repos, skips single pre-edit bug repros, and stays silent in uninitialized repos", () => {
+  const geminiRepo = makeTempDir("nogravity-learn-gemini-");
+  const uninitRepo = makeTempDir("nogravity-learn-uninit-");
+  const artifactDir = makeTempDir("nogravity-learn-art-2-");
+  try {
+    fs.writeFileSync(path.join(geminiRepo, "GEMINI.md"), "# Project\n");
+
+    // 1. Single pre-edit test failure (reproducing user's bug) + 1-shot clean fix does NOT nudge
+    const convRepro = "conv-repro-1";
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convRepro,
+      cwd: geminiRepo,
+      artifactDirectoryPath: artifactDir,
+      error: "1 failed",
+      toolCall: { name: "run_command", args: { CommandLine: "pytest" } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convRepro,
+      cwd: geminiRepo,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "edit_file", args: { Path: path.join(geminiRepo, "app.py") } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convRepro,
+      cwd: geminiRepo,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "pytest" } },
+    });
+    const stopRepro = runHook("hooks/stop-verify.mjs", {
+      conversationId: convRepro,
+      cwd: geminiRepo,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopRepro.decision, "allow");
+
+    // 2. Repeated non-code shell failures (>=2) + recovery nudges naming GEMINI.md
+    const convOps = "conv-ops-1";
+    for (let i = 0; i < 2; i++) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convOps,
+        cwd: geminiRepo,
+        artifactDirectoryPath: artifactDir,
+        error: "exit status 1",
+        toolCall: { name: "run_command", args: { CommandLine: "docker compose up -d" } },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convOps,
+      cwd: geminiRepo,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "docker compose up -d" } },
+    });
+    const stopOps = runHook("hooks/stop-verify.mjs", {
+      conversationId: convOps,
+      cwd: geminiRepo,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopOps.decision, "continue");
+    assert.match(stopOps.reason, /nogravity auto-learning reflection/);
+    assert.match(stopOps.reason, /GEMINI\.md/);
+
+    // 3. Uninitialized repo stays completely silent (zero opt-in leaks)
+    const convUninit = "conv-uninit-1";
+    for (let i = 0; i < 3; i++) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convUninit,
+        cwd: uninitRepo,
+        artifactDirectoryPath: artifactDir,
+        error: "exit status 1",
+        toolCall: { name: "run_command", args: { CommandLine: "npm test" } },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convUninit,
+      cwd: uninitRepo,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "npm test" } },
+    });
+    const stopUninit = runHook("hooks/stop-verify.mjs", {
+      conversationId: convUninit,
+      cwd: uninitRepo,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopUninit.decision, "allow");
+  } finally {
+    fs.rmSync(geminiRepo, { recursive: true, force: true });
+    fs.rmSync(uninitRepo, { recursive: true, force: true });
+    fs.rmSync(artifactDir, { recursive: true, force: true });
+  }
+});
+
+test("auto-learning: ignores probe commands, skips nudge after proactive learning, and redacts secrets in summaries", () => {
+  const repoDir = makeTempDir("nogravity-learn-3-");
+  const artifactDir = makeTempDir("nogravity-learn-art-3-");
+  try {
+    fs.mkdirSync(path.join(repoDir, ".agents", "rules"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, ".agents", "rules", "local.md"), "---\ntrigger: model_decision\ndescription: local\n---\n");
+
+    // 1. Failing read-only probe commands never trigger reflection
+    const convProbe = "conv-probe-1";
+    for (const cmd of ["grep foo README.md", "rg nonexistent src/", "git rev-parse --verify nope", "test -f missing"]) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convProbe,
+        cwd: repoDir,
+        artifactDirectoryPath: artifactDir,
+        error: "exit status 1",
+        toolCall: { name: "run_command", args: { CommandLine: cmd } },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convProbe,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopProbe = runHook("hooks/stop-verify.mjs", {
+      conversationId: convProbe,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopProbe.decision, "allow");
+
+    // 2. Proactive write to .agents/rules/local.md clears the cycle -> no redundant nudge
+    const convProactive = "conv-proactive-1";
+    for (let i = 0; i < 2; i++) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convProactive,
+        cwd: repoDir,
+        artifactDirectoryPath: artifactDir,
+        error: "exit status 1",
+        toolCall: { name: "run_command", args: { CommandLine: "npm run build" } },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convProactive,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "npm run build" } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convProactive,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "edit_file", args: { Path: path.join(repoDir, ".agents", "rules", "local.md") } },
+    });
+    const stopProactive = runHook("hooks/stop-verify.mjs", {
+      conversationId: convProactive,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopProactive.decision, "allow");
+
+    // 3. Secrets inside failed command strings are redacted in reflection nudge
+    const convSecret = "conv-secret-1";
+    const fakeAwsKey = "AKIA" + "IOSFODNN7EXAMPLE";
+    for (let i = 0; i < 2; i++) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convSecret,
+        cwd: repoDir,
+        artifactDirectoryPath: artifactDir,
+        error: "exit status 1",
+        toolCall: { name: "run_command", args: { CommandLine: `AWS_ACCESS_KEY_ID=${fakeAwsKey} deploy.sh` } },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convSecret,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "deploy.sh --dry-run" } },
+    });
+    const stopSecret = runHook("hooks/stop-verify.mjs", {
+      conversationId: convSecret,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopSecret.decision, "continue");
+    assert.doesNotMatch(stopSecret.reason, new RegExp(fakeAwsKey));
+    assert.match(stopSecret.reason, /\[redacted\]/);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(artifactDir, { recursive: true, force: true });
+  }
+});
+
+test("auto-learning: dual-protocol Claude Code and Codex Stop returns block on reflection and respects stop_hook_active", () => {
+  const repoDir = makeTempDir("nogravity-learn-claude-");
+  const sessionId = `claude-learn-${Date.now()}`;
+  const statePath = path.join(os.tmpdir(), "nogravity-hooks", `${sessionId}.json`);
+  try {
+    fs.mkdirSync(path.join(repoDir, ".agents", "rules"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, ".agents", "rules", "local.md"), "---\ntrigger: model_decision\ndescription: local\n---\n");
+
+    runHook("hooks/post-tool.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "PostToolUse",
+      tool_name: "Edit",
+      tool_input: { file_path: path.join(repoDir, "app.py"), new_string: "x = 1\n" },
+      tool_response: { is_error: false },
+    });
+    runHook("hooks/post-tool.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "PostToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "pytest" },
+      tool_response: { exit_code: 1 },
+    });
+    runHook("hooks/post-tool.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "PostToolUse",
+      tool_name: "Edit",
+      tool_input: { file_path: path.join(repoDir, "app.py"), new_string: "x = 2\n" },
+      tool_response: { is_error: false },
+    });
+    runHook("hooks/post-tool.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "PostToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "pytest" },
+      tool_response: { exit_code: 0 },
+    });
+
+    // stop_hook_active=true returns {} without consuming the cycle
+    const stopLoopGuard = runHook("hooks/stop-verify.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "Stop",
+      stop_hook_active: true,
+    });
+    assert.deepEqual(stopLoopGuard, {});
+
+    // Normal Stop emits {"decision": "block", "reason": "..."}
+    const stopReflect = runHook("hooks/stop-verify.mjs", {
+      session_id: sessionId,
+      cwd: repoDir,
+      hook_event_name: "Stop",
+      stop_hook_active: false,
+    });
+    assert.equal(stopReflect.decision, "block");
+    assert.match(stopReflect.reason, /nogravity auto-learning reflection/);
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(statePath, { force: true });
+  }
+});
