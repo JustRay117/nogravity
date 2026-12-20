@@ -59,7 +59,7 @@ Maintain reusable project runbooks under `.agents/skills/<name>/SKILL.md` automa
 Never guess facts you can inspect, and never claim a bug is fixed, tests pass, or a change is complete without fresh verification evidence observed **after** the final edit.
 
 ## Evidence Before Claims
-- **Inspect before asserting or editing:** Read the relevant file, symbol, config, or command output before editing or stating how code/tools behave — never guess file paths, line numbers, API signatures, or CLI flags.
+- **Inspect before asserting or editing:** Read the relevant file, symbol, config, or command output before editing or stating how code/tools behave — never guess file paths, line numbers, API signatures, or CLI flags, and never assume a prior summary's environment blocker still holds without verifying it in the current session.
 - **Prove root causes:** For bugs, confirm the failure or trace the exact cause in code/logs before patching; when requirements or intent are genuinely ambiguous, ask instead of assuming silently.
 
 ## Verification Before Completion

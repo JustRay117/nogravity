@@ -1,6 +1,6 @@
 # nogravity
 
-**Weightless agent harness for Google Antigravity** (with thin adapters for **Claude Code, OpenAI Codex CLI, OpenCode, and Cursor**) — native plugin (`plugin.json`), deterministic lifecycle hooks (`hooks.json`), rolling handovers, repo-scoped auto-learning & gotcha graduation, evidence-first rules, and read-only verification in **~8.6 KB core** (~11.1 KB with both optional rules), across **Linux, macOS, WSL, and native Windows**.
+**Weightless agent harness for Google Antigravity** (with thin adapters for **Claude Code, OpenAI Codex CLI, OpenCode, and Cursor**) — native plugin (`plugin.json`), deterministic lifecycle hooks (`hooks.json`), rolling handovers, repo-scoped auto-learning & gotcha graduation, evidence-first rules, and read-only verification in **~8.7 KB core** (~11.5 KB with both optional rules), across **Linux, macOS, WSL, and native Windows**.
 
 Run `/init-agent-setup` in any new or uninitialized repository to scaffold project memory, session handovers, private local topology & solved gotchas, repeatable skills, and a non-destructive `check.sh` / `check.ps1`—without bloating your context window, overwriting existing files, or polluting shared repos.
 
@@ -11,7 +11,7 @@ Run `/init-agent-setup` in any new or uninitialized repository to scaffold proje
 Heavy agent harnesses often chew through context windows with huge rule catalogs or multiply quota burn by imposing mandatory planning/TDD loops and subagent swarms on every task. **`nogravity`** takes the opposite approach—a **composable, zero-ceremony base layer** pairing minimal always-on rules with fail-open deterministic hooks:
 
 - **Native Antigravity plugin + cross-platform & cross-client:** Ships with `plugin.json`, `hooks.json`, `install.sh` (POSIX), `install.ps1` (Windows PowerShell 5.1 / 7+), `.gitattributes` (LF enforcement), and thin `adapters/` for Claude Code, Codex CLI, OpenCode, and Cursor.
-- **Weightless always-on footprint:** The 3 core rules total **~8.6 KB (~2.1k–2.4k tokens)**; adding both optional rules brings it to **~11.1 KB (~2.8k–3.1k tokens)**—roughly 11–15% of Antigravity's 20,000-token `always_on` budget, sitting cleanly in prompt cache after turn 1.
+- **Weightless always-on footprint:** The 3 core rules total **~8.7 KB (~2.1k–2.4k tokens)**; adding both optional rules brings it to **~11.5 KB (~2.9k–3.2k tokens)**—roughly 11–16% of Antigravity's 20,000-token `always_on` budget, sitting cleanly in prompt cache after turn 1.
 - **Deterministic guardrails & auto-learning (`hooks.json`):** Zero-dependency Node.js `.mjs` hooks enforce high-value invariants in code at **0 prompt tokens**—blocking raw secrets in memory/rules, asking before destructive shell/git commands or staging `.agents/skills/`, nudging once on `Stop` if code was edited without verification, and triggering a 1-shot repo-scoped reflection nudge after verified recovery from non-trivial command failures (preferring deterministic check graduation over prose bloat, and suggesting `/graduate-gotchas` when prose gotchas accumulate).
 - **Zero opt-in leaks:** Global rules stay silent in untouched or third-party repositories (even upstream repos that ship `.agents/`). They never auto-create `HANDOVER.md` or `.agents/skills/` unless a repo is initialized for this workflow (or you explicitly ask).
 - **Evidence-first & verified before claiming "done":** `verification.md` requires inspecting files/symbols/root causes before asserting or editing (asking instead of assuming when ambiguous) and observing fresh command output *after* the final edit—catching stale passes, treating all-`SKIP` runs as unverified, forbidding raw passing log dumps, skipping pure prose edits, and stating explicitly whenever something could not be verified.
@@ -25,8 +25,8 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 
 | Layer | Size | Est. Tokens | When It Loads |
 | --- | ---: | ---: | --- |
-| Core `always_on` rules (3 files) | ~8.6 KB | ~2.1k–2.4k | Every session (prompt-cached after turn 1) |
-| Optional loose rules (`graphify.md` + `git-commands.md`) | ~2.5 KB | ~0.6k–0.7k | Only if installed (~11.1 KB total w/ core) |
+| Core `always_on` rules (3 files) | ~8.7 KB | ~2.1k–2.4k | Every session (prompt-cached after turn 1) |
+| Optional loose rules (`graphify.md` + `git-commands.md`) | ~2.8 KB | ~0.7k–0.8k | Only if installed (~11.5 KB total w/ core) |
 | Deterministic hooks (`hooks.json` + `hooks/*.mjs`) | 0 tokens | 0 | Runs out-of-band on matching tool/stop events (fails open if `node` absent) |
 | `init-agent-setup/SKILL.md` | ~14.6 KB | ~3.6k–4.0k | Only when running `/init-agent-setup` |
 | `graduate-gotchas/SKILL.md` | ~6.2 KB | ~1.5k–1.7k | Only when running `/graduate-gotchas` (0 always-on tokens) |
@@ -42,7 +42,7 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 
 | Harness Category | Examples | Typical Startup / Loop Overhead | Runtime Hooks | Shared / 3rd-Party Repo Etiquette | Best Fit & Composability |
 | --- | --- | --- | --- | --- | --- |
-| **Weightless Base Layer** | **`nogravity`** | **~8.6 KB (~2.2k tok)** static; 0 forced subagents | 3 zero-dep Node hooks (`PreToolUse`, `PostToolUse`, `Stop`) | Silent in uninitialized/3rd-party repos; worktree-safe `info/exclude` local mode | Everyday daily driver on any repo; composes cleanly with `/plan`, `/teamwork`, OpenSpec, or selective Superpowers skills |
+| **Weightless Base Layer** | **`nogravity`** | **~8.7 KB (~2.2k tok)** static; 0 forced subagents | 3 zero-dep Node hooks (`PreToolUse`, `PostToolUse`, `Stop`) | Silent in uninitialized/3rd-party repos; worktree-safe `info/exclude` local mode | Everyday daily driver on any repo; composes cleanly with `/plan`, `/teamwork`, OpenSpec, or selective Superpowers skills |
 | **Process / TDD Frameworks** | `obra/superpowers` | Low–medium idle; medium–high per active playbook | Mostly `SessionStart` prompt bootstrap | Global skills; plans can add ceremony on small edits | Complex greenfield work where mandatory brainstorm → TDD → review is desired |
 | **Maximalist Toolkits** | `everything-claude-code` (ECC) | 15k–100k+ startup tokens when unpruned (70+ agents, 300+ skills) | Broad multi-event hooks + `AgentShield` | Requires manual pruning & repo config | Teams wanting a massive pre-built specialist catalog and willing to curate it |
 | **Subagent / Agile Orchestrators** | `get-shit-done` (`gsd-core`), `BMAD-METHOD`, `oh-my-opencode` | High cumulative token burn across subagent rehydration & personas | Git hooks / phase gates / background swarm loops | Expects dedicated repo trees (`.planning/`, agile artifacts) | Long autonomous multi-phase builds where token spend and repo trees are acceptable |
@@ -95,9 +95,9 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 │   ├── rules/
 │   │   ├── handover.md              # Core: session handover + auto-learning & graduation (~3.7 KB)
 │   │   ├── skills-policy.md         # Core: anti-bloat policy for project skills (~2.0 KB)
-│   │   ├── verification.md          # Core: evidence before claims + fresh verification (~2.9 KB)
+│   │   ├── verification.md          # Core: evidence before claims + fresh verification (~3.0 KB)
 │   │   ├── graphify.md              # Optional: global code-graph navigation fallback (~1.1 KB)
-│   │   └── git-commands.md          # Optional: BypassSandbox rule for RO .git/ sandboxes (~1.4 KB)
+│   │   └── git-commands.md          # Optional: BypassSandbox rule for RO .git/ sandboxes (~1.7 KB)
 │   └── skills/
 │       ├── graduate-gotchas/
 │       │   └── SKILL.md
@@ -121,7 +121,7 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 
 ## Quick Install
 
-Pin installs to a release tag (e.g., `v1.3.1`) so future changes on `main` don't surprise you. See [Releases](https://github.com/JustRay117/nogravity/releases) for `.tar.gz`/`.zip` archives (directly valid as Antigravity plugins) and `SHA256SUMS`.
+Pin installs to a release tag (e.g., `v1.3.2`) so future changes on `main` don't surprise you. See [Releases](https://github.com/JustRay117/nogravity/releases) for `.tar.gz`/`.zip` archives (directly valid as Antigravity plugins) and `SHA256SUMS`.
 
 ### Option 1: Native Antigravity Plugin (Recommended — Linux, macOS, WSL, Windows)
 
@@ -130,7 +130,7 @@ Installs the universal core rules, `/init-agent-setup` and `/graduate-gotchas` s
 **Via Antigravity CLI (`agy`):**
 
 ```bash
-git clone --branch v1.3.1 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.2 --depth 1 https://github.com/JustRay117/nogravity.git
 agy plugin install ./nogravity
 ```
 
@@ -139,7 +139,7 @@ agy plugin install ./nogravity
 Linux / macOS / WSL:
 
 ```bash
-git clone --branch v1.3.1 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.2 --depth 1 https://github.com/JustRay117/nogravity.git
 cd nogravity
 ./install.sh --plugin --dry-run
 ./install.sh --plugin
@@ -151,7 +151,7 @@ cd nogravity
 Windows (PowerShell):
 
 ```powershell
-git clone --branch v1.3.1 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.2 --depth 1 https://github.com/JustRay117/nogravity.git
 Set-Location nogravity
 .\install.ps1 -Plugin -DryRun
 .\install.ps1 -Plugin
@@ -187,7 +187,7 @@ agy plugin uninstall nogravity
 Linux / macOS / WSL:
 
 ```bash
-git clone --branch v1.3.1 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.2 --depth 1 https://github.com/JustRay117/nogravity.git
 cd nogravity
 ./install.sh --dry-run
 ./install.sh
@@ -205,7 +205,7 @@ cd nogravity
 Windows (PowerShell):
 
 ```powershell
-git clone --branch v1.3.1 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.2 --depth 1 https://github.com/JustRay117/nogravity.git
 Set-Location nogravity
 .\install.ps1 -DryRun
 .\install.ps1
