@@ -16,7 +16,7 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 - **Zero opt-in leaks:** Global rules stay silent in untouched or third-party repositories (even upstream repos that ship `.agents/`). They never auto-create `HANDOVER.md` or `.agents/skills/` unless a repo is initialized for this workflow (or you explicitly ask).
 - **Verified before claiming "done":** `verification.md` requires fresh, observed command output *after* the final edit—catching stale passes, treating all-`SKIP` runs as unverified, forbidding raw passing log dumps, skipping pure prose edits, and stating explicitly whenever something could not be verified.
 - **Bounded continuity + repo-scoped auto-learning:** Keeps `HANDOVER.md` under ~150 lines (updated in place with git-staleness checks) and automatically distills non-obvious failure recoveries or repeatable repo-specific user corrections into compact 1-line **Solved Gotchas** inside `.agents/rules/local.md` (rotating past ~15 KB to `.agents/local-history.md`) or `GEMINI.md` **Lessons already paid for**.
-- **Shared-repo etiquette:** Detects multi-contributor/multi-branch repos upfront in a single pass, offering a personal local-only `info/exclude` mode (worktree-safe via `git rev-parse --git-path`, plus a thin `GEMINI.md` addendum when `AGENTS.md` already exists).
+- **Zero git footprint by default:** `/init-agent-setup` defaults to 100% local-only mode via worktree-safe `git rev-parse --git-path info/exclude`—keeping every generated file (`GEMINI.md`, `HANDOVER.md`, `.agents/`, `check.sh`/`check.ps1`, `graphify-out/`) out of `.gitignore`, `git status`, and PR diffs unless you explicitly ask to commit them (plus a thin `GEMINI.md` addendum when `AGENTS.md` already exists).
 - **Stack-agnostic:** Built for backend, frontend, full-stack, data, and DevOps/infra repos (`package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `*.sh`, `*.ps1`, `*.tf`, `Makefile`, `justfile`).
 
 ---
@@ -28,7 +28,7 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 | Core `always_on` rules (3 files) | ~7.2 KB | ~1.8k–2.0k | Every session (prompt-cached after turn 1) |
 | Optional loose rules (`graphify.md` + `git-commands.md`) | ~2.3 KB | ~0.6k–0.7k | Only if installed (~9.5 KB total w/ core) |
 | Deterministic hooks (`hooks.json` + `hooks/*.mjs`) | 0 tokens | 0 | Runs out-of-band on matching tool/stop events (fails open if `node` absent) |
-| `init-agent-setup/SKILL.md` | ~11.9 KB | ~3.0k–3.2k | Only when running `/init-agent-setup` |
+| `init-agent-setup/SKILL.md` | ~12.9 KB | ~3.2k–3.5k | Only when running `/init-agent-setup` |
 | `.agents/rules/local.md` (`model_decision`) | ≤15 KB cap | On demand | Only when local paths, topology, or solved gotchas are needed (rotates to `.agents/local-history.md`) |
 | `GEMINI.md` + `HANDOVER.md` (<150 lines) | Varies | ~0.8k–2.0k | Only in initialized repositories |
 | `ANTIGRAVITY-INIT-SETUP.md` & `adapters/` | ~36 KB / ~12 KB | 0 | Reference backup & cross-client adapters (not loaded by Antigravity) |
@@ -89,7 +89,7 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 │       └── hooks.json               # Drop-in hooks config for ~/.codex/hooks.json
 ├── config/                          # Classic 1.x loose-file layout (backwards compatible)
 │   ├── rules/
-│   │   ├── handover.md              # Core: session handover + repo-scoped auto-learning (~3.3 KB)
+│   │   ├── handover.md              # Core: session handover + repo-scoped auto-learning (~3.2 KB)
 │   │   ├── skills-policy.md         # Core: anti-bloat policy for project skills (~1.9 KB)
 │   │   ├── verification.md          # Core: fresh verification before claiming done (~2.0 KB)
 │   │   ├── graphify.md              # Optional: global code-graph navigation fallback (~1.0 KB)
@@ -110,7 +110,7 @@ Heavy agent harnesses often chew through context windows with huge rule catalogs
 
 ## Quick Install
 
-Pin installs to a release tag (e.g., `v1.2.1`) so future changes on `main` don't surprise you. See [Releases](https://github.com/JustRay117/nogravity/releases) for `.tar.gz`/`.zip` archives (directly valid as Antigravity plugins) and `SHA256SUMS`.
+Pin installs to a release tag (e.g., `v1.2.2`) so future changes on `main` don't surprise you. See [Releases](https://github.com/JustRay117/nogravity/releases) for `.tar.gz`/`.zip` archives (directly valid as Antigravity plugins) and `SHA256SUMS`.
 
 ### Option 1: Native Antigravity Plugin (Recommended — Linux, macOS, WSL, Windows)
 
@@ -119,7 +119,7 @@ Installs the universal core rules, `/init-agent-setup` skill, and deterministic 
 **Via Antigravity CLI (`agy`):**
 
 ```bash
-git clone --branch v1.2.1 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.2.2 --depth 1 https://github.com/JustRay117/nogravity.git
 agy plugin install ./nogravity
 ```
 
@@ -128,7 +128,7 @@ agy plugin install ./nogravity
 Linux / macOS / WSL:
 
 ```bash
-git clone --branch v1.2.1 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.2.2 --depth 1 https://github.com/JustRay117/nogravity.git
 cd nogravity
 ./install.sh --plugin --dry-run
 ./install.sh --plugin
@@ -140,7 +140,7 @@ cd nogravity
 Windows (PowerShell):
 
 ```powershell
-git clone --branch v1.2.1 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.2.2 --depth 1 https://github.com/JustRay117/nogravity.git
 Set-Location nogravity
 .\install.ps1 -Plugin -DryRun
 .\install.ps1 -Plugin
@@ -176,7 +176,7 @@ agy plugin uninstall nogravity
 Linux / macOS / WSL:
 
 ```bash
-git clone --branch v1.2.1 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.2.2 --depth 1 https://github.com/JustRay117/nogravity.git
 cd nogravity
 ./install.sh --dry-run
 ./install.sh
@@ -194,7 +194,7 @@ cd nogravity
 Windows (PowerShell):
 
 ```powershell
-git clone --branch v1.2.1 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.2.2 --depth 1 https://github.com/JustRay117/nogravity.git
 Set-Location nogravity
 .\install.ps1 -DryRun
 .\install.ps1
@@ -252,12 +252,12 @@ Open any new or uninitialized repository in Antigravity and run:
 
 | Artifact | Purpose | Git Handling |
 | --- | --- | --- |
-| `GEMINI.md` | Project summary, hard safety rules, layout table, **Lessons already paid for**, and pointers to `.agents/rules/`. Becomes a thin Antigravity-only addendum if `AGENTS.md` already exists. | Committed (or git `info/exclude` on local-only shared repos) |
-| `HANDOVER.md` | Rolling `<150`-line, 7-section session snapshot updated in place after checks pass or wrap-up; paired with automatic 1-line **Solved Gotcha** logging into existing `local.md` / `GEMINI.md`. | Committed on solo repos; optional ignore on shared repos |
-| `.agents/rules/local.md` | `model_decision` rule for non-secret local paths, hostnames, ports, machine quirks, and auto-logged 1-line **Solved Gotchas** (`[YYYY-MM-DD] symptom -> root cause -> fix / dead end`). Rotates past ~15 KB to `.agents/local-history.md`. | Ignored |
-| `.agents/skills/` | Project-specific repeatable runbooks (3+ step workflows), auto-maintained with review-before-commit safety. | `.gitkeep` on committed setups |
-| `check.sh` / `check.ps1` | Strictly read-only verification script (`--strict` / `-Strict` flag). Delegates to `Makefile`, `justfile`, or `package.json` after confirming read-only definitions. | Committed (or skipped/local on shared repos) |
-| `graphify-out/` *(optional)* | Offered on medium/large repos for symbol/call-graph navigation (`def`, `callers`, `callees`, `chain`) with per-repo `.agents/rules/graphify.md` (when not installed globally) and worktree-safe hook detection (Husky, Lefthook, `pre-commit`). | Ignored |
+| `GEMINI.md` | Project summary, hard safety rules, layout table, **Lessons already paid for**, and pointers to `.agents/rules/`. Becomes a thin Antigravity-only addendum if `AGENTS.md` already exists. | Excluded locally via git `info/exclude` by default *(commit only if asked)* |
+| `HANDOVER.md` | Rolling `<150`-line, 7-section session snapshot updated in place after checks pass or wrap-up; paired with automatic 1-line **Solved Gotcha** logging into existing `local.md` / `GEMINI.md`. | Excluded locally via git `info/exclude` by default *(commit only if asked)* |
+| `.agents/rules/local.md` | `model_decision` rule for non-secret local paths, hostnames, ports, machine quirks, and auto-logged 1-line **Solved Gotchas** (`[YYYY-MM-DD] symptom -> root cause -> fix / dead end`). Rotates past ~15 KB to `.agents/local-history.md`. | Always excluded (`info/exclude` or `.gitignore`) |
+| `.agents/skills/` | Project-specific repeatable runbooks (3+ step workflows), auto-maintained with review-before-commit safety. | Excluded locally by default *(creates `.gitkeep` only when committing)* |
+| `check.sh` / `check.ps1` | Strictly read-only verification script (`--strict` / `-Strict` flag). Delegates to `Makefile`, `justfile`, or `package.json` after confirming read-only definitions. | Excluded locally via git `info/exclude` by default *(commit only if asked)* |
+| `graphify-out/` *(optional)* | Offered on medium/large repos for symbol/call-graph navigation (`def`, `callers`, `callees`, `chain`) with per-repo `.agents/rules/graphify.md` (when not installed globally) and worktree-safe hook detection (Husky, Lefthook, `pre-commit`). | Always excluded (`info/exclude` or `.gitignore`) |
 
 At the end of setup, the skill verifies rule byte caps (`< 24,000` bytes) across Unix and PowerShell, YAML frontmatter, check-script execution, and ignore patterns via `git check-ignore -vn` (checking for both `::` misses and `!` negations).
 

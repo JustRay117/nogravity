@@ -5,7 +5,7 @@ description: Session handover rule — read HANDOVER.md at the start of a new ch
 
 # Session Handover Rule
 
-Maintain a single concise handover file at `HANDOVER.md` (repo root — committed on solo repos, or ignored via `.gitignore` or `.git/info/exclude` on multi-contributor/multi-branch repos to avoid merge conflicts; never include secrets). Keep it under ~150 lines; **update in place** rather than appending logs.
+Maintain a single concise handover file at `HANDOVER.md` (repo root — excluded locally via git `info/exclude` by default, or tracked/gitignored per repo setup; never include secrets). Keep it under ~150 lines; **update in place** rather than appending logs.
 
 ## When to read
 - When starting or resuming project work in a new chat, read `HANDOVER.md` if it exists before asking the user where things stand (skip for pure Q&A unrelated to current repo state).
