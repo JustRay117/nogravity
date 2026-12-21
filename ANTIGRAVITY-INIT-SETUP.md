@@ -10,7 +10,7 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 
 | Layer | Location | Scope | Purpose |
 | --- | --- | --- | --- |
-| **Global rules & skills** | `~/.gemini/config/plugins/nogravity/` *(plugin)* or<br>`~/.gemini/config/rules/` & `skills/` *(Windows: `%USERPROFILE%\.gemini\config\`)* | Every project on this machine | Universal agent rules (`trigger: always_on`), `/init-agent-setup`, `/graduate-gotchas`, and optional deterministic hooks (`hooks.json`). |
+| **Global rules & skills** | `~/.gemini/config/plugins/nogravity/` *(plugin)* or<br>`~/.gemini/config/rules/` & `skills/` *(Windows: `%USERPROFILE%\.gemini\config\`)* | Every project on this machine | Universal agent rules (`trigger: always_on`), `/init-agent-setup`, `/graduate-gotchas`, `/no-comments`, and optional deterministic hooks (`hooks.json`). |
 | **Project files** | `<repo>/GEMINI.md`<br>`<repo>/HANDOVER.md`<br>`<repo>/.agents/`<br>`<repo>/check.sh` *(or `check.ps1`)* | Single repository | Project-specific memory, rules, runbooks, verification checks, and private local metadata. Workspace rules override global rules on conflict. |
 
 ### Global Rules Active in Every Project (`~8.7 KB` core / `~11.5 KB` with both optional rules)
@@ -29,6 +29,7 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 | --- | --- | --- |
 | `/init-agent-setup` | `~/.gemini/config/skills/init-agent-setup/SKILL.md` | Scaffolds the standard project setup below. |
 | `/graduate-gotchas` | `~/.gemini/config/skills/graduate-gotchas/SKILL.md` | Audits accumulated Solved Gotchas / Lessons already paid for and graduates checkable ones into tests, lint rules, or `check.sh` / `check.ps1` before pruning prose. |
+| `/no-comments` | `~/.gemini/config/skills/no-comments/SKILL.md` | Audits code diffs or selected files for comment slop, lint/type suppressions, and fragile constraint comments using a fresh read-only auditor pass. |
 | `graphify` *(optional / installed separately)* | `~/.gemini/config/skills/graphify/SKILL.md` | Builds and queries a local offline code/knowledge graph in `graphify-out/`. |
 
 ---
@@ -115,7 +116,7 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 ### On another machine (or sharing with a friend)
 Give this markdown file to Antigravity and paste:
 
-> Read `ANTIGRAVITY-INIT-SETUP.md` and create the 5 core files (3 rules + 2 skills) from Section 6 at their exact paths under `~/.gemini/config/`. Do not overwrite existing files without asking. Ask me first whether to also include the 2 optional rules (`graphify.md`, only needed globally if you run Graphify without `/init-agent-setup`, and `git-commands.md`, only needed when the terminal sandbox mounts `.git/` read-only or blocks network access).
+> Read `ANTIGRAVITY-INIT-SETUP.md` and create the 6 core files (3 rules + 3 skills) from Section 6 at their exact paths under `~/.gemini/config/`. Do not overwrite existing files without asking. Ask me first whether to also include the 2 optional rules (`graphify.md`, only needed globally if you run Graphify without `/init-agent-setup`, and `git-commands.md`, only needed when the terminal sandbox mounts `.git/` read-only or blocks network access).
 
 Notes:
 - **Graphify is optional:** `/init-agent-setup` scaffolds `.agents/rules/graphify.md` per-repo when Graphify is enabled (paying zero global tokens on other repos). Install `graphify.md` globally only if you run Graphify outside `/init-agent-setup` (it is a safe no-op unless `graphify-out/graph.json` exists). Install the local `graphify` CLI and its skill separately (the Graphify Marketplace plugin is only needed for Graphify's cloud/team MCP service).
@@ -420,4 +421,62 @@ Only **after** the new or existing deterministic checks pass:
 1. Run `./check.sh` (or `./check.ps1` on Windows) and any newly added or modified test/lint commands **after** the final edit, confirming fresh passes (an all-`SKIP` exit `0` is unverified, not a pass).
 2. Measure updated rule file sizes (`wc -c` on Unix or `(Get-Item ...).Length` in PowerShell) to confirm bytes saved and compliance with the 24,000-byte cap.
 3. Report a concise summary: counts for `GRADUATE`, `ALREADY ENFORCED` pruned, `PRUNE OBSOLETE`, and `KEEP AS PROSE`, exact check files added/updated, verification command results, and net bytes removed from prose rules.
+````
+
+### 6.8 `~/.gemini/config/skills/no-comments/SKILL.md`
+
+````markdown
+---
+name: no-comments
+description: Audits code diffs or selected files for unnecessary comments, narration, banners, commented-out dead code, lint/type suppressions, and fragile constraint comments using a read-only auditor pass. Strips slop while preserving narrow legitimate exceptions and offering to encode constraint comments into deterministic checks (types, tests, lint, or check.sh/check.ps1). Use when running /no-comments, cleaning AI comment slop before review/commit, or auditing comments in a diff.
+---
+
+# No-Comments Audit (`/no-comments`)
+
+Runs a rigorous comment audit modeled on Lauren Tan's `/no-comments` workflow: **0 always-on tokens**, **0 false-positive hook blocks**, and a fresh read-only auditor pass against the active diff or requested files so comment slop never accumulates or teaches future agents bad patterns.
+
+## Safety Rules
+- **Stay strictly in scope:** Audit only files the user explicitly selected or lines/files touched by the active git diff (never sweep unrelated files in the repo).
+- **Never strip active directives or legal headers:** Do **not** remove license/copyright/SPDX headers, shebangs (`#!/...`), compiler/build tags, code-generator markers, or string/URL/regex contents that merely resemble comment syntax.
+- **Never blindly delete suppressions:** Removing `@ts-ignore`, `@ts-expect-error`, `eslint-disable`, `# noqa`, `type: ignore`, `#[allow(...)]`, or `// nolint` without fixing the underlying issue breaks checks—flag them for proper root-cause fixes instead.
+- **Never delete constraint comments before encoding them:** Keep prose guardrails like *"do not remove"*, *"must keep in sync"*, or *"talk to X before changing"* until an approved deterministic replacement (type, assertion, test, lint rule, or read-only `check.sh`/`check.ps1` check) is in place and passing.
+- **Confirm structural changes:** Ask the user before editing shared test/lint/CI configs, fixing suppressions structurally, or refactoring confusing code blocks. In audit-only requests, make no edits at all.
+
+## Steps
+
+### 1. Define scope (read-only)
+Determine the exact file and line scope:
+- If the user named specific files or paths, use those.
+- Otherwise, inspect the active git diff against the default branch (or `HEAD` if there is no default/base branch), including staged changes, unstaged changes, and newly added untracked source files.
+- If the repo is clean and no files were specified, report that there are no scoped changes to audit and stop.
+
+### 2. Run a fresh read-only auditor pass
+Spawn a read-only `research` subagent (if subagents are available; otherwise perform the audit read-only yourself before editing) to inspect the scoped diff/files with fresh eyes and zero author bias. Instruct it to report every comment or suppression in scope under exactly one classification:
+
+1. **`DELETE`** — Restates what the code already says, narrative play-by-play, section banners/dividers, changelog/PR prose, workaround sermons, commented-out dead code, or redundant docstrings repeating names and types.
+2. **`FLAG SUPPRESSION`** — Lint/type/analyzer suppressions (`@ts-ignore`, `@ts-expect-error`, `eslint-disable`, `# noqa`, `type: ignore`, `#[allow(...)]`, `// nolint`, etc.), noting whether a justification exists and what root cause to fix instead.
+3. **`ENCODE CONSTRAINT`** — Fragile prose rules (*"do not remove"*, *"keep in sync with X"*, *"do not change wording"*, *"ask X before editing"*). Propose the cheapest deterministic in-scope replacement in priority order: type constraint, runtime assertion, unit test, lint rule, or read-only `check.sh` / `check.ps1` check.
+4. **`REWRITE CODE`** — Comment excusing unclear naming, dead branches, unused parameters, or convoluted control flow; describe the minimal structural cleanup that removes the need for the comment.
+5. **`KEEP`** — Narrow legitimate exceptions only:
+   - Legal, license, copyright, or SPDX headers and required tool directives (shebangs, build tags, generator markers).
+   - Public API / exported contract docs expressing behavior, units, or errors not visible in signatures.
+   - Non-obvious external, platform, protocol, or unfixable third-party quirks that code, types, or tests cannot express.
+   - Valid invariant/constraint comments pending user approval to encode deterministically.
+
+### 3. Filter false positives and present the plan
+Independently verify every flagged item against the actual file (do not trust the subagent summary blindly):
+- Reject out-of-scope findings, false positives (URLs, regexes, string literals, active directives, licenses), and deletions of genuine non-obvious "why" invariants.
+- Present a concise table: `Location | Class | Comment / Suppression | Proposed Action`
+- If the user asked for an audit only, stop here. Otherwise, ask confirmation for any `FLAG SUPPRESSION`, `ENCODE CONSTRAINT`, or `REWRITE CODE` items that modify logic, types, tests, lint configs, or `check.sh`/`check.ps1`.
+
+### 4. Apply accepted cleanups
+- Remove accepted `DELETE` comments directly (and keep zero orphaned blank-line clutter).
+- For approved `ENCODE CONSTRAINT` items, implement and prove the deterministic check **first**, then delete the redundant prose comment.
+- For approved `FLAG SUPPRESSION` and `REWRITE CODE` items, apply the narrowest root-cause fix and remove the suppression/excuse comment.
+- Keep `KEEP` items untouched.
+
+## Verification Step
+1. If any files were edited, run `./check.sh` (or `./check.ps1` on Windows) or the repo's relevant tests/linter/typechecker **after** the final edit and confirm a fresh pass (an all-`SKIP` exit `0` is unverified, not a pass).
+2. Confirm with `git diff` (when in a git repo) that edits stayed strictly within the audited scope and no directives, licenses, or genuine "why" invariants were accidentally dropped.
+3. Report a concise summary: counts for `DELETE`, `FLAG SUPPRESSION`, `ENCODE CONSTRAINT`, `REWRITE CODE`, and `KEEP`, files changed, verification command results, and any remaining items waiting on user approval.
 ````

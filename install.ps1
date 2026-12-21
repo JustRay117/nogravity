@@ -165,6 +165,7 @@ $PluginFiles = @(
   "rules\verification.md",
   "skills\init-agent-setup\SKILL.md",
   "skills\graduate-gotchas\SKILL.md",
+  "skills\no-comments\SKILL.md",
   "hooks\lib.mjs",
   "hooks\pre-tool.mjs",
   "hooks\post-tool.mjs",
@@ -178,7 +179,8 @@ $AllLooseFiles = @(
   "rules\graphify.md",
   "rules\git-commands.md",
   "skills\init-agent-setup\SKILL.md",
-  "skills\graduate-gotchas\SKILL.md"
+  "skills\graduate-gotchas\SKILL.md",
+  "skills\no-comments\SKILL.md"
 )
 
 function Test-HasRemainingNogravityFiles {
@@ -241,7 +243,7 @@ if ($Plugin -and $Uninstall) {
       $removed++
     }
     if (-not $DryRun) {
-      foreach ($sub in @("skills\init-agent-setup", "skills\graduate-gotchas", "skills", "rules", "hooks", "assets", "")) {
+      foreach ($sub in @("skills\init-agent-setup", "skills\graduate-gotchas", "skills\no-comments", "skills", "rules", "hooks", "assets", "")) {
         $d = if ($sub -eq "") { $PluginDst } else { Join-Path $PluginDst $sub }
         Remove-EmptyDirIfPresent $d
       }
@@ -356,6 +358,7 @@ if ($Uninstall) {
   if (-not $DryRun) {
     Remove-EmptyDirIfPresent (Join-Path $Target "skills\init-agent-setup")
     Remove-EmptyDirIfPresent (Join-Path $Target "skills\graduate-gotchas")
+    Remove-EmptyDirIfPresent (Join-Path $Target "skills\no-comments")
   }
   $verFile = Join-Path $Target ".nogravity-version"
   if (($skipped -eq 0) -and (Test-Path -LiteralPath $verFile -PathType Leaf)) {
@@ -385,7 +388,8 @@ if (-not $Plugin) {
     "rules\skills-policy.md",
     "rules\verification.md",
     "skills\init-agent-setup\SKILL.md",
-    "skills\graduate-gotchas\SKILL.md"
+    "skills\graduate-gotchas\SKILL.md",
+    "skills\no-comments\SKILL.md"
   )
 }
 if ($WithGraphify) { $Files += "rules\graphify.md" }
@@ -589,7 +593,7 @@ if ($skipped -gt 0) {
 }
 if ($Plugin) {
   $hasDup = $false
-  foreach ($loose in @("rules\handover.md", "rules\skills-policy.md", "rules\verification.md", "skills\init-agent-setup\SKILL.md", "skills\graduate-gotchas\SKILL.md")) {
+  foreach ($loose in @("rules\handover.md", "rules\skills-policy.md", "rules\verification.md", "skills\init-agent-setup\SKILL.md", "skills\graduate-gotchas\SKILL.md", "skills\no-comments\SKILL.md")) {
     if (Test-EntryExists (Join-Path $Target $loose)) {
       $hasDup = $true
       break

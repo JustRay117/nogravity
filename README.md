@@ -45,9 +45,10 @@ Most community agent harnesses grow into heavy token sinks—loading 15k–100k+
 | Deterministic hooks (`hooks.json` + 4 `hooks/*.mjs` modules) | ~98.2 KB | **0** | Runs out-of-band on matching tool/stop events (fails open if `node` absent) |
 | `init-agent-setup/SKILL.md` | ~14.8 KB | ~3.5k–4.1k | On demand only, when running `/init-agent-setup` |
 | `graduate-gotchas/SKILL.md` | ~6.3 KB | ~1.5k–1.8k | On demand only, when running `/graduate-gotchas` |
+| `no-comments/SKILL.md` | ~6.0 KB | ~1.4k–1.7k | On demand only, when running `/no-comments` |
 | `.agents/rules/local.md` (`model_decision`) | ≤15 KB cap | On demand | Only when local paths, topology, or solved gotchas are needed (rotates to `.agents/local-history.md`) |
 | `GEMINI.md` / `.agents/rules/project.md` + `HANDOVER.md` (<150 lines) | Varies | ~0.8k–2.0k | Only in initialized repositories |
-| `ANTIGRAVITY-INIT-SETUP.md` & `adapters/` (4 files) | ~50.8 KB / ~15.2 KB | **0** | Reference copy-paste backup & cross-client adapters (not loaded by Antigravity) |
+| `ANTIGRAVITY-INIT-SETUP.md` & `adapters/` (4 files) | ~57.1 KB / ~15.5 KB | **0** | Reference copy-paste backup & cross-client adapters (not loaded by Antigravity) |
 
 ---
 
@@ -97,8 +98,10 @@ Most community agent harnesses grow into heavy token sinks—loading 15k–100k+
 ├── skills/
 │   ├── graduate-gotchas/
 │   │   └── SKILL.md                 # ~6.3 KB — /graduate-gotchas audit & prose-to-check graduation workflow
-│   └── init-agent-setup/
-│       └── SKILL.md                 # ~14.8 KB — /init-agent-setup repo scaffolding & verification workflow
+│   ├── init-agent-setup/
+│   │   └── SKILL.md                 # ~14.8 KB — /init-agent-setup repo scaffolding & verification workflow
+│   └── no-comments/
+│       └── SKILL.md                 # ~6.0 KB — /no-comments read-only diff comment & suppression audit
 ├── adapters/                        # Thin cross-client adapters (never copied into Antigravity plugin installs)
 │   ├── README.md                    # Setup guide for Claude Code, OpenAI Codex CLI, OpenCode, and Cursor
 │   ├── AGENTS.core.md               # ~8.3 KB — frontmatter-stripped core rules (CI-synced with rules/)
@@ -116,7 +119,9 @@ Most community agent harnesses grow into heavy token sinks—loading 15k–100k+
 │   └── skills/
 │       ├── graduate-gotchas/
 │       │   └── SKILL.md
-│       └── init-agent-setup/
+│       ├── init-agent-setup/
+│       │   └── SKILL.md
+│       └── no-comments/
 │           └── SKILL.md
 ├── scripts/
 │   └── validate.mjs                 # Shared zero-dep Node 18+ validator (LF/ASCII, manifests, installer parity, 4-way sync)
@@ -127,7 +132,7 @@ Most community agent harnesses grow into heavy token sinks—loading 15k–100k+
 │   └── validate.test.mjs            # 5 tests — scripts/validate.mjs failure-mode & drift regressions
 ├── install.sh                       # Non-destructive Unix/WSL installer (--plugin, --symlink, --uninstall, --target)
 ├── install.ps1                      # Non-destructive Windows PowerShell 5.1/7+ installer (pure 7-bit ASCII, .NET SHA256)
-├── ANTIGRAVITY-INIT-SETUP.md        # ~50.8 KB — single-file reference & copy-paste backup (drift-checked in CI)
+├── ANTIGRAVITY-INIT-SETUP.md        # ~57.1 KB — single-file reference & copy-paste backup (drift-checked in CI)
 ├── LICENSE                          # MIT License
 └── README.md
 ```
@@ -136,16 +141,16 @@ Most community agent harnesses grow into heavy token sinks—loading 15k–100k+
 
 ## Quick Install
 
-Pin installs to a release tag (e.g., `v1.3.3`) so future changes on `main` don't surprise you. See [Releases](https://github.com/JustRay117/nogravity/releases) for `.tar.gz`/`.zip` archives (directly valid as Antigravity plugins) and `SHA256SUMS`.
+Pin installs to a release tag (e.g., `v1.4.0`) so future changes on `main` don't surprise you. See [Releases](https://github.com/JustRay117/nogravity/releases) for `.tar.gz`/`.zip` archives (directly valid as Antigravity plugins) and `SHA256SUMS`.
 
 ### Option 1: Native Antigravity Plugin (Recommended — Linux, macOS, WSL, Windows)
 
-Installs the universal core rules, `/init-agent-setup` and `/graduate-gotchas` skills, and deterministic `hooks.json` as a single toggleable plugin under `plugins/nogravity/` (manageable from Antigravity's **Customizations / Plugins** UI or `agy plugin`).
+Installs the universal core rules, `/init-agent-setup`, `/graduate-gotchas`, and `/no-comments` skills, and deterministic `hooks.json` as a single toggleable plugin under `plugins/nogravity/` (manageable from Antigravity's **Customizations / Plugins** UI or `agy plugin`).
 
 **Via Antigravity CLI (`agy`):**
 
 ```bash
-git clone --branch v1.3.3 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.4.0 --depth 1 https://github.com/JustRay117/nogravity.git
 agy plugin install ./nogravity
 ```
 
@@ -154,7 +159,7 @@ agy plugin install ./nogravity
 Linux / macOS / WSL:
 
 ```bash
-git clone --branch v1.3.3 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.4.0 --depth 1 https://github.com/JustRay117/nogravity.git
 cd nogravity
 ./install.sh --plugin --dry-run
 ./install.sh --plugin
@@ -166,7 +171,7 @@ cd nogravity
 Windows (PowerShell 5.1 or 7+):
 
 ```powershell
-git clone --branch v1.3.3 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.4.0 --depth 1 https://github.com/JustRay117/nogravity.git
 Set-Location nogravity
 .\install.ps1 -Plugin -DryRun
 .\install.ps1 -Plugin
@@ -202,7 +207,7 @@ agy plugin uninstall nogravity
 Linux / macOS / WSL:
 
 ```bash
-git clone --branch v1.3.3 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.4.0 --depth 1 https://github.com/JustRay117/nogravity.git
 cd nogravity
 ./install.sh --dry-run
 ./install.sh
@@ -220,7 +225,7 @@ cd nogravity
 Windows (PowerShell 5.1 or 7+):
 
 ```powershell
-git clone --branch v1.3.3 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.4.0 --depth 1 https://github.com/JustRay117/nogravity.git
 Set-Location nogravity
 .\install.ps1 -DryRun
 .\install.ps1
@@ -236,15 +241,15 @@ Both installers skip differing files by default (pass `--force` / `-Force` only 
 
 Give `ANTIGRAVITY-INIT-SETUP.md` to Antigravity and paste:
 
-> Read `ANTIGRAVITY-INIT-SETUP.md` and create the 5 core files (3 rules + 2 skills) from Section 6 at their exact paths under `~/.gemini/config/` (`%USERPROFILE%\.gemini\config\` on Windows). Do not overwrite existing files without asking. Ask me first whether to also include the 2 optional rules (`graphify.md`, only needed globally if you run Graphify without `/init-agent-setup`, and `git-commands.md`, only needed when using a sandboxed IDE terminal that mounts `.git/` read-only or blocks network access).
+> Read `ANTIGRAVITY-INIT-SETUP.md` and create the 6 core files (3 rules + 3 skills) from Section 6 at their exact paths under `~/.gemini/config/` (`%USERPROFILE%\.gemini\config\` on Windows). Do not overwrite existing files without asking. Ask me first whether to also include the 2 optional rules (`graphify.md`, only needed globally if you run Graphify without `/init-agent-setup`, and `git-commands.md`, only needed when using a sandboxed IDE terminal that mounts `.git/` read-only or blocks network access).
 
 ### Option 4: Cross-Client Adapters (Claude Code, OpenAI Codex CLI, OpenCode, Cursor)
 
-`nogravity`'s core rules (`adapters/AGENTS.core.md` or `rules/*.md`), skills (`/init-agent-setup`, `/graduate-gotchas`), and dual-protocol `hooks/*.mjs` scripts work out of the box across other coding agents without adding any overhead to Antigravity:
+`nogravity`'s core rules (`adapters/AGENTS.core.md` or `rules/*.md`), skills (`/init-agent-setup`, `/graduate-gotchas`, `/no-comments`), and dual-protocol `hooks/*.mjs` scripts work out of the box across other coding agents without adding any overhead to Antigravity:
 
-- **Claude Code:** copy `rules/{handover,skills-policy,verification}.md` into `~/.claude/rules/` (plus `skills/{init-agent-setup,graduate-gotchas}/SKILL.md` into `~/.claude/skills/`) and merge `adapters/claude-code/settings.hooks.json` into `~/.claude/settings.json`.
-- **OpenAI Codex CLI:** copy `adapters/AGENTS.core.md` into `~/.codex/AGENTS.md` (plus `skills/{init-agent-setup,graduate-gotchas}/SKILL.md` into `~/.agents/skills/`) and install `adapters/codex/hooks.json` as `~/.codex/hooks.json`.
-- **OpenCode & Cursor:** use `adapters/AGENTS.core.md` (`~/.config/opencode/AGENTS.md` or project `AGENTS.md`) and `.agents/skills/{init-agent-setup,graduate-gotchas}/SKILL.md`.
+- **Claude Code:** copy `rules/{handover,skills-policy,verification}.md` into `~/.claude/rules/` (plus `skills/{init-agent-setup,graduate-gotchas,no-comments}/SKILL.md` into `~/.claude/skills/`) and merge `adapters/claude-code/settings.hooks.json` into `~/.claude/settings.json`.
+- **OpenAI Codex CLI:** copy `adapters/AGENTS.core.md` into `~/.codex/AGENTS.md` (plus `skills/{init-agent-setup,graduate-gotchas,no-comments}/SKILL.md` into `~/.agents/skills/`) and install `adapters/codex/hooks.json` as `~/.codex/hooks.json`.
+- **OpenCode & Cursor:** use `adapters/AGENTS.core.md` (`~/.config/opencode/AGENTS.md` or project `AGENTS.md`) and `.agents/skills/{init-agent-setup,graduate-gotchas,no-comments}/SKILL.md`.
 
 See [`adapters/README.md`](adapters/README.md) for exact commands and protocol details.
 
@@ -294,6 +299,15 @@ Over time, auto-logged **Solved Gotchas** in `.agents/rules/local.md` and **Less
 1. Inspect existing prose gotchas alongside your tests, linters, CI workflows, and `check.sh` / `check.ps1`.
 2. Classify each entry as **`ALREADY ENFORCED`**, **`GRADUATE`** (convert to a unit test, lint rule, or read-only check), **`KEEP AS PROSE`** (non-lintable machine/env/architecture quirk), or **`PRUNE OBSOLETE`**.
 3. Confirm the plan with you, implement & verify the deterministic checks (using isolated fixtures outside `.agents/` when testing secret/protected-path guards), and prune the redundant prose lines—turning probabilistic prompt reminders into **0-token, 100%-enforced checks**.
+
+### Auditing Comment Slop (`/no-comments`)
+
+Modeled on Lauren Tan's `/no-comments` workflow (0 always-on tokens, 0 false-positive hook blocks), **`/no-comments`** audits your active git diff or selected files with a fresh read-only auditor pass (`research` subagent when available):
+
+1. Flags narration, section banners, dead commented-out code, and redundant docstrings as **`DELETE`**.
+2. Flags lint/type suppressions (`@ts-ignore`, `eslint-disable`, `# noqa`, `type: ignore`, etc.) for root-cause fixes instead of blind deletion.
+3. Identifies fragile constraint comments (*"do not remove"*, *"keep in sync"*) and offers to encode them deterministically (types, assertions, tests, lint, or `check.sh`/`check.ps1`) before removing the prose.
+4. Preserves narrow legitimate exceptions (license headers, required tool directives, exported API contracts, and non-obvious external/platform "why" invariants).
 
 ---
 
