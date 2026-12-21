@@ -1116,6 +1116,7 @@ test("auto-learning graduation: names check script when present and hints /gradu
     assert.match(stopBacklog.reason, /`\.\/check\.ps1`/);
     assert.match(stopBacklog.reason, /8 prose gotcha\(s\) accumulated/);
     assert.match(stopBacklog.reason, /\/graduate-gotchas/);
+    assert.match(stopBacklog.reason, /remind the user in your reply/);
 
     // 3. Large local.md (>= 12 KB) even with < 8 gotchas -> names platform-preferred check script and local.md KB hint
     fs.unlinkSync(path.join(repoDir, "GEMINI.md"));
@@ -1130,6 +1131,35 @@ test("auto-learning graduation: names check script when present and hints /gradu
     assert.match(stopLarge.reason, process.platform === "win32" ? /`\.\/check\.ps1`/ : /`\.\/check\.sh`/);
     assert.match(stopLarge.reason, /`\.agents\/rules\/local\.md` is ~12 KB/);
     assert.match(stopLarge.reason, /\/graduate-gotchas/);
+    assert.match(stopLarge.reason, /remind the user in your reply/);
+
+    // 4. Split rule files under .agents/rules/*.md (e.g., gotchas-reference.md) count toward the backlog without double-counting local.md
+    fs.writeFileSync(
+      path.join(repoDir, ".agents", "rules", "local.md"),
+      "---\ntrigger: model_decision\ndescription: local\n---\n## Solved Gotchas\n- [2026-12-01] Local quirk 1\n- [2026-12-02] Local quirk 2\n"
+    );
+    fs.writeFileSync(
+      path.join(repoDir, ".agents", "rules", "gotchas-reference.md"),
+      [
+        "---",
+        "trigger: model_decision",
+        "description: Split project gotchas",
+        "---",
+        "## Lessons already paid for",
+        "- Split lesson 1",
+        "- Split lesson 2",
+        "- Split lesson 3",
+        "- Split lesson 4",
+        "- Split lesson 5",
+        "- Split lesson 6",
+        "",
+      ].join("\n")
+    );
+    const stopSplit = triggerRecovery("conv-grad-4");
+    assert.equal(stopSplit.decision, "continue");
+    assert.match(stopSplit.reason, /8 prose gotcha\(s\) accumulated/);
+    assert.match(stopSplit.reason, /\/graduate-gotchas/);
+    assert.match(stopSplit.reason, /remind the user in your reply/);
   } finally {
     fs.rmSync(repoDir, { recursive: true, force: true });
     fs.rmSync(artifactDir, { recursive: true, force: true });

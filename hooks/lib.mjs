@@ -1036,6 +1036,21 @@ export function analyzeGotchaBacklog(cwd) {
     { filePath: path.join(cwd, "CLAUDE.md"), isLocal: false, enabled: targets.hasClaudeMd },
     { filePath: path.join(cwd, "AGENTS.md"), isLocal: false, enabled: targets.hasAgentsMd },
   ];
+  const isInitialized = candidates.some((c) => c.enabled);
+  if (isInitialized) {
+    const rulesDir = path.join(cwd, ".agents", "rules");
+    try {
+      if (fs.existsSync(rulesDir)) {
+        for (const entry of fs.readdirSync(rulesDir, { withFileTypes: true })) {
+          if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+          if (entry.name === "local.md" || entry.name === "project.md") continue;
+          candidates.push({ filePath: path.join(rulesDir, entry.name), isLocal: false, enabled: true });
+        }
+      }
+    } catch {
+      // Fail open on unreadable rules directory.
+    }
+  }
   let totalCount = 0;
   let localBytes = 0;
   for (const { filePath, isLocal, enabled } of candidates) {

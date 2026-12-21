@@ -136,7 +136,7 @@ Most community agent harnesses grow into heavy token sinks—loading 15k–100k+
 
 ## Quick Install
 
-Pin installs to a release tag (e.g., `v1.3.2`) so future changes on `main` don't surprise you. See [Releases](https://github.com/JustRay117/nogravity/releases) for `.tar.gz`/`.zip` archives (directly valid as Antigravity plugins) and `SHA256SUMS`.
+Pin installs to a release tag (e.g., `v1.3.3`) so future changes on `main` don't surprise you. See [Releases](https://github.com/JustRay117/nogravity/releases) for `.tar.gz`/`.zip` archives (directly valid as Antigravity plugins) and `SHA256SUMS`.
 
 ### Option 1: Native Antigravity Plugin (Recommended — Linux, macOS, WSL, Windows)
 
@@ -145,7 +145,7 @@ Installs the universal core rules, `/init-agent-setup` and `/graduate-gotchas` s
 **Via Antigravity CLI (`agy`):**
 
 ```bash
-git clone --branch v1.3.2 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.3 --depth 1 https://github.com/JustRay117/nogravity.git
 agy plugin install ./nogravity
 ```
 
@@ -154,7 +154,7 @@ agy plugin install ./nogravity
 Linux / macOS / WSL:
 
 ```bash
-git clone --branch v1.3.2 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.3 --depth 1 https://github.com/JustRay117/nogravity.git
 cd nogravity
 ./install.sh --plugin --dry-run
 ./install.sh --plugin
@@ -166,7 +166,7 @@ cd nogravity
 Windows (PowerShell 5.1 or 7+):
 
 ```powershell
-git clone --branch v1.3.2 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.3 --depth 1 https://github.com/JustRay117/nogravity.git
 Set-Location nogravity
 .\install.ps1 -Plugin -DryRun
 .\install.ps1 -Plugin
@@ -202,7 +202,7 @@ agy plugin uninstall nogravity
 Linux / macOS / WSL:
 
 ```bash
-git clone --branch v1.3.2 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.3 --depth 1 https://github.com/JustRay117/nogravity.git
 cd nogravity
 ./install.sh --dry-run
 ./install.sh
@@ -220,7 +220,7 @@ cd nogravity
 Windows (PowerShell 5.1 or 7+):
 
 ```powershell
-git clone --branch v1.3.2 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.3.3 --depth 1 https://github.com/JustRay117/nogravity.git
 Set-Location nogravity
 .\install.ps1 -DryRun
 .\install.ps1

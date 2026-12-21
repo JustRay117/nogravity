@@ -105,7 +105,7 @@ if (state.recoveredAfterFailure && !state.learnedThisCycle && !state.reflectionN
       backlog.totalCount >= GOTCHA_GRADUATION_THRESHOLD
         ? `${backlog.totalCount} prose gotcha(s) accumulated`
         : `\`.agents/rules/local.md\` is ~${Math.round(backlog.localBytes / 1024)} KB`;
-    auditHint = ` (${triggerDetail} — consider running \`/graduate-gotchas\` to convert checkable entries into deterministic checks and trim prose.)`;
+    auditHint = ` (${triggerDetail} — consider running \`/graduate-gotchas\` to convert checkable entries into deterministic checks and trim prose, and briefly remind the user in your reply that \`/graduate-gotchas\` is recommended.)`;
   }
 
   // Reset cycle before nudging so skipping a trivial failure never re-triggers later.
