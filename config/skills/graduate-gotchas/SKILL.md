@@ -25,10 +25,10 @@ Read in parallel (skip missing files):
 ### 2. Classify every entry
 Assign each prose gotcha to exactly one bucket:
 1. **`ALREADY ENFORCED`** — Already caught by an existing test, lint rule, CI check, or `check.sh` / `check.ps1` assertion (cite the exact file/check, noting if it runs in CI only and is missing locally). Safe to prune the redundant prose line (or trim it if no architectural "why" is needed).
-2. **`GRADUATE`** — Repeatable, mechanically verifiable codebase invariant (regression bug, banned API/pattern, encoding/LF/ASCII constraint, schema/manifest rule, file-sync rule). Pick the **closest deterministic home** in priority order:
-   - **Unit / integration test** (best for behavioral regressions and edge cases)
-   - **Linter / typechecker / schema rule** (best for banned patterns and static invariants)
-   - **Read-only `check.sh` / `check.ps1` check** (best for repo-level hygiene: line endings, ASCII, sync checks, frontmatter, forbidden files/keys — if neither exists yet, ask whether to create one and exclude it via `git info/exclude`, or recommend running `/init-agent-setup` first)
+2. **`GRADUATE`** — Repeatable, mechanically verifiable codebase invariant or **verification blind spot** (regression bug, runtime error that slipped past shallow checks, banned API/pattern, encoding/LF/ASCII constraint, schema/manifest rule, file-sync rule). When a bug slipped past `check.sh` / `check.ps1` (e.g., broken cross-file symbol call or skipped credential-gated branch), graduate the **entire failure class** rather than a single symbol. Pick the **closest deterministic home** in priority order:
+   - **Unit / integration test** (best for behavioral regressions, edge cases, and mocked/dry-run coverage of credential-gated or side-effecting paths)
+   - **Linter / cross-file typechecker / schema rule** (best for banned patterns, static invariants, and cross-module symbol/import resolution)
+   - **Read-only `check.sh` / `check.ps1` check** (best for repo-level hygiene and zero-dep AST/symbol invariants when no typechecker is installed: line endings, ASCII, sync checks, frontmatter, forbidden files/keys — if neither exists yet, ask whether to create one and exclude it via `git info/exclude`, or recommend running `/init-agent-setup` first)
 3. **`KEEP AS PROSE`** — Machine-specific environment quirks, external vendor/cloud behavior, human workflow preferences, or architectural rationale that cannot be mechanically asserted.
 4. **`PRUNE OBSOLETE`** — Refers to deleted files, removed tools, retired architecture (verify absence in the repo before proposing deletion), or entries already duplicated in another active rule file.
 
