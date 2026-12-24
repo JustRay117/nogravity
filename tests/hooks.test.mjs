@@ -5,7 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { getStateFile } from "../hooks/lib.mjs";
+import {
+  getStateFile,
+  isReviewableCodeFile,
+  isTestFile,
+} from "../hooks/lib.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -1528,6 +1532,410 @@ test("post-tool worktree snapshot: git add and git commit after passing verifica
       continuationActive: false,
     });
     assert.equal(stopAfterCommit.decision, "allow", "git add + git commit after verification must not re-dirty");
+  } finally {
+    fs.rmSync(gitRepo, { recursive: true, force: true });
+    fs.rmSync(gitArt, { recursive: true, force: true });
+  }
+});
+
+test("adversarial-review nudge: fires once for >=150-line new non-test modules, skips existing/small/data/tested cases, works on Claude/Codex", () => {
+  const repoDir = makeTempDir("nogravity-review-nudge-");
+  const artifactDir = makeTempDir("nogravity-review-art-");
+  const claudeSid = `claude-review-${Date.now()}`;
+  const claudeStatePath = getStateFile({ session_id: claudeSid });
+  const makeLines = (n) => Array.from({ length: n }, (_, i) => `x_${i} = ${i}`).join("\n") + "\n";
+
+  try {
+    fs.mkdirSync(path.join(repoDir, "lib"), { recursive: true });
+    fs.mkdirSync(path.join(repoDir, "tests"), { recursive: true });
+    fs.mkdirSync(path.join(repoDir, "data"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, "check.sh"), "#!/usr/bin/env bash\nexit 0\n");
+
+    // A. Brand-new 160-line Python module -> verification passes -> Stop nudges once naming /review-now, never loops
+    const convA = "conv-review-a";
+    const dnsPath = path.join(repoDir, "lib", "swarm_dns.py");
+    runHook("hooks/pre-tool.mjs", {
+      conversationId: convA,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "write_file", args: { Path: dnsPath, Content: makeLines(160) } },
+    });
+    fs.writeFileSync(dnsPath, makeLines(160), "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convA,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "write_file", args: { Path: dnsPath, Content: makeLines(160) } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convA,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopA1 = runHook("hooks/stop-verify.mjs", {
+      conversationId: convA,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopA1.decision, "continue");
+    assert.match(stopA1.reason, /nogravity adversarial-review nudge/);
+    assert.match(stopA1.reason, /lib\/swarm_dns\.py/);
+    assert.match(stopA1.reason, /\/review-now/);
+
+    const stopA2 = runHook("hooks/stop-verify.mjs", {
+      conversationId: convA,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopA2.decision, "allow");
+
+    // B. Editing a PRE-EXISTING 200-line file must NOT trigger the new-module nudge
+    const convB = "conv-review-b";
+    const existingPath = path.join(repoDir, "lib", "existing.py");
+    fs.writeFileSync(existingPath, makeLines(200), "utf8");
+    runHook("hooks/pre-tool.mjs", {
+      conversationId: convB,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "edit_file", args: { Path: existingPath, Target: "x_0 = 0", Replacement: "x_0 = 1" } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convB,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "edit_file", args: { Path: existingPath, Target: "x_0 = 0", Replacement: "x_0 = 1" } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convB,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopB = runHook("hooks/stop-verify.mjs", {
+      conversationId: convB,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopB.decision, "allow");
+
+    // C. New 149-line module (below threshold) + new 200-line JSON data file must NOT nudge
+    const convC = "conv-review-c";
+    const smallPath = path.join(repoDir, "lib", "small.py");
+    const jsonPath = path.join(repoDir, "data", "records.json");
+    const jsonContent = `[\n${Array.from({ length: 198 }, (_, i) => `  ${i}`).join(",\n")}\n]\n`;
+    for (const [p, content] of [
+      [smallPath, makeLines(149)],
+      [jsonPath, jsonContent],
+    ]) {
+      runHook("hooks/pre-tool.mjs", {
+        conversationId: convC,
+        cwd: repoDir,
+        artifactDirectoryPath: artifactDir,
+        toolCall: { name: "write_file", args: { Path: p, Content: content } },
+      });
+      fs.writeFileSync(p, content, "utf8");
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convC,
+        cwd: repoDir,
+        artifactDirectoryPath: artifactDir,
+        toolCall: { name: "write_file", args: { Path: p, Content: content } },
+      });
+    }
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convC,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopC = runHook("hooks/stop-verify.mjs", {
+      conversationId: convC,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopC.decision, "allow");
+
+    // D. New 170-line module WITH accompanying test file edit in same session suppresses nudge
+    const convD = "conv-review-d";
+    const testedModPath = path.join(repoDir, "lib", "tested_mod.py");
+    const testPath = path.join(repoDir, "tests", "test_dns.py");
+    runHook("hooks/pre-tool.mjs", {
+      conversationId: convD,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "write_file", args: { Path: testedModPath, Content: makeLines(170) } },
+    });
+    fs.writeFileSync(testedModPath, makeLines(170), "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convD,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "write_file", args: { Path: testedModPath, Content: makeLines(170) } },
+    });
+    fs.writeFileSync(testPath, "import unittest\n", "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convD,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "write_file", args: { Path: testPath, Content: "import unittest\n" } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convD,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopD = runHook("hooks/stop-verify.mjs", {
+      conversationId: convD,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopD.decision, "allow");
+
+    // E. New 80-line module grown to 160 lines via edit_file -> nudges once; shrinking/deleting before Stop suppresses
+    const convE = "conv-review-e";
+    const grownPath = path.join(repoDir, "lib", "grown.py");
+    runHook("hooks/pre-tool.mjs", {
+      conversationId: convE,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "write_file", args: { Path: grownPath, Content: makeLines(80) } },
+    });
+    fs.writeFileSync(grownPath, makeLines(80), "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convE,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "write_file", args: { Path: grownPath, Content: makeLines(80) } },
+    });
+    runHook("hooks/pre-tool.mjs", {
+      conversationId: convE,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "edit_file", args: { Path: grownPath } },
+    });
+    fs.writeFileSync(grownPath, makeLines(160), "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convE,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "edit_file", args: { Path: grownPath } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convE,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopE = runHook("hooks/stop-verify.mjs", {
+      conversationId: convE,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopE.decision, "continue");
+    assert.match(stopE.reason, /lib\/grown\.py/);
+
+    const convF = "conv-review-f";
+    const deletedPath = path.join(repoDir, "lib", "ephemeral.py");
+    runHook("hooks/pre-tool.mjs", {
+      conversationId: convF,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "write_file", args: { Path: deletedPath, Content: makeLines(160) } },
+    });
+    fs.writeFileSync(deletedPath, makeLines(160), "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convF,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "write_file", args: { Path: deletedPath, Content: makeLines(160) } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convF,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    fs.unlinkSync(deletedPath);
+    const stopF = runHook("hooks/stop-verify.mjs", {
+      conversationId: convF,
+      cwd: repoDir,
+      artifactDirectoryPath: artifactDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopF.decision, "allow");
+
+    // G. Claude Code / Codex protocol returns {"decision":"block"} once then {}
+    const claudeMod = path.join(repoDir, "lib", "claude_mod.ts");
+    runHook("hooks/pre-tool.mjs", {
+      session_id: claudeSid,
+      cwd: repoDir,
+      hook_event_name: "PreToolUse",
+      tool_name: "Write",
+      tool_input: { file_path: claudeMod, content: makeLines(155) },
+    });
+    fs.writeFileSync(claudeMod, makeLines(155), "utf8");
+    runHook("hooks/post-tool.mjs", {
+      session_id: claudeSid,
+      cwd: repoDir,
+      hook_event_name: "PostToolUse",
+      tool_name: "Write",
+      tool_input: { file_path: claudeMod, content: makeLines(155) },
+      tool_response: { is_error: false },
+    });
+    runHook("hooks/post-tool.mjs", {
+      session_id: claudeSid,
+      cwd: repoDir,
+      hook_event_name: "PostToolUse",
+      tool_name: "Bash",
+      tool_input: { command: "./check.sh" },
+      tool_response: { exit_code: 0 },
+    });
+    const stopClaude1 = runHook("hooks/stop-verify.mjs", {
+      session_id: claudeSid,
+      cwd: repoDir,
+      hook_event_name: "Stop",
+      stop_hook_active: false,
+    });
+    assert.equal(stopClaude1.decision, "block");
+    assert.match(stopClaude1.reason, /lib\/claude_mod\.ts/);
+    assert.match(stopClaude1.reason, /\/review-now/);
+
+    const stopClaude2 = runHook("hooks/stop-verify.mjs", {
+      session_id: claudeSid,
+      cwd: repoDir,
+      hook_event_name: "Stop",
+      stop_hook_active: false,
+    });
+    assert.deepEqual(stopClaude2, {});
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(artifactDir, { recursive: true, force: true });
+    fs.rmSync(claudeStatePath, { force: true });
+  }
+});
+
+test("adversarial-review nudge: detects shell-created untracked large modules and classifies test/code paths accurately", () => {
+  for (const p of [
+    "tests/test_dns.py",
+    "test/helper.js",
+    "src/__tests__/app.tsx",
+    "lib/test_swarm_dns.py",
+    "lib/swarm_dns_test.py",
+    "src/app.test.ts",
+    "src/app.spec.js",
+    "pkg/dns_test.go",
+    "scripts/Dns.Tests.ps1",
+    "src/DnsServiceTest.java",
+  ]) {
+    assert.equal(isTestFile(p), true, `Expected test file: ${p}`);
+  }
+  for (const p of [
+    "lib/swarm_dns.py",
+    "src/latest.py",
+    "src/contest.js",
+    "src/attestation.go",
+    "src/inspector.ts",
+  ]) {
+    assert.equal(isTestFile(p), false, `Expected non-test file: ${p}`);
+  }
+
+  const gitRepo = makeTempDir("nogravity-shell-newmod-");
+  const gitArt = makeTempDir("nogravity-shell-newmod-art-");
+  const makeLines = (n) => Array.from({ length: n }, (_, i) => `val_${i} = ${i}`).join("\n") + "\n";
+
+  try {
+    const gitOpts = { cwd: gitRepo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
+    execFileSync("git", ["init", "-q"], gitOpts);
+    execFileSync("git", ["config", "user.email", "test@example.com"], gitOpts);
+    execFileSync("git", ["config", "user.name", "Test User"], gitOpts);
+    fs.mkdirSync(path.join(gitRepo, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(gitRepo, "bin", "deploy"), "#!/usr/bin/env bash\necho ok\n", "utf8");
+    fs.writeFileSync(path.join(gitRepo, "tracked.py"), makeLines(180), "utf8");
+    fs.writeFileSync(path.join(gitRepo, "check.sh"), "#!/usr/bin/env bash\nexit 0\n", "utf8");
+    execFileSync("git", ["add", "."], gitOpts);
+    execFileSync("git", ["commit", "-q", "-m", "init"], gitOpts);
+
+    assert.equal(isReviewableCodeFile("bin/deploy", gitRepo), true);
+    assert.equal(isReviewableCodeFile("types.d.ts", gitRepo), false);
+    assert.equal(isReviewableCodeFile("vendor.min.js", gitRepo), false);
+    assert.equal(isReviewableCodeFile("data.json", gitRepo), false);
+    assert.equal(isReviewableCodeFile("tests/test_dns.py", gitRepo), false);
+
+    // 1. Modifying a tracked 180-line file via shell must NOT trigger new-module nudge
+    const convTracked = "conv-shell-tracked";
+    runHook("hooks/pre-tool.mjs", {
+      conversationId: convTracked,
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      toolCall: { name: "run_command", args: { CommandLine: "python3 -c 'pass'" } },
+    });
+    fs.appendFileSync(path.join(gitRepo, "tracked.py"), "val_extra = 1\n", "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convTracked,
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      toolCall: { name: "run_command", args: { CommandLine: "python3 -c 'pass'" } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convTracked,
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopTracked = runHook("hooks/stop-verify.mjs", {
+      conversationId: convTracked,
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopTracked.decision, "allow");
+
+    // 2. Creating a brand-new 160-line untracked module via shell -> triggers once after verification
+    const convNew = "conv-shell-new";
+    runHook("hooks/pre-tool.mjs", {
+      conversationId: convNew,
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      toolCall: { name: "run_command", args: { CommandLine: "python3 -c 'pass'" } },
+    });
+    fs.writeFileSync(path.join(gitRepo, "new_tool.py"), makeLines(160), "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convNew,
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      toolCall: { name: "run_command", args: { CommandLine: "python3 -c 'pass'" } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convNew,
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopNew = runHook("hooks/stop-verify.mjs", {
+      conversationId: convNew,
+      cwd: gitRepo,
+      artifactDirectoryPath: gitArt,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopNew.decision, "continue");
+    assert.match(stopNew.reason, /new_tool\.py/);
+    assert.match(stopNew.reason, /\/review-now/);
   } finally {
     fs.rmSync(gitRepo, { recursive: true, force: true });
     fs.rmSync(gitArt, { recursive: true, force: true });

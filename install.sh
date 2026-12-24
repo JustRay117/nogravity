@@ -81,6 +81,7 @@ PLUGIN_FILES=(
   "skills/init-agent-setup/SKILL.md"
   "skills/graduate-gotchas/SKILL.md"
   "skills/no-comments/SKILL.md"
+  "skills/review-now/SKILL.md"
   "hooks/lib.mjs"
   "hooks/pre-tool.mjs"
   "hooks/post-tool.mjs"
@@ -96,6 +97,7 @@ ALL_LOOSE_FILES=(
   "skills/init-agent-setup/SKILL.md"
   "skills/graduate-gotchas/SKILL.md"
   "skills/no-comments/SKILL.md"
+  "skills/review-now/SKILL.md"
 )
 
 # Resolve a symlink's target to a canonical physical path when its target exists,
@@ -195,7 +197,7 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
       removed=$((removed + 1))
     done
     if [ "$DRY_RUN" -eq 0 ]; then
-      for sub in "skills/init-agent-setup" "skills/graduate-gotchas" "skills/no-comments" "skills" "rules" "hooks" "assets" ""; do
+      for sub in "skills/init-agent-setup" "skills/graduate-gotchas" "skills/no-comments" "skills/review-now" "skills" "rules" "hooks" "assets" ""; do
         dir="${PLUGIN_DST}${sub:+/$sub}"
         rmdir "$dir" 2>/dev/null || true
       done
@@ -316,6 +318,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
     rmdir "${TARGET_DIR}/skills/init-agent-setup" 2>/dev/null || true
     rmdir "${TARGET_DIR}/skills/graduate-gotchas" 2>/dev/null || true
     rmdir "${TARGET_DIR}/skills/no-comments" 2>/dev/null || true
+    rmdir "${TARGET_DIR}/skills/review-now" 2>/dev/null || true
   fi
   if [ "$skipped" -eq 0 ] && [ -f "${TARGET_DIR}/.nogravity-version" ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -347,6 +350,7 @@ if [ "$PLUGIN_MODE" -eq 0 ]; then
     "skills/init-agent-setup/SKILL.md"
     "skills/graduate-gotchas/SKILL.md"
     "skills/no-comments/SKILL.md"
+    "skills/review-now/SKILL.md"
   )
 fi
 
@@ -535,7 +539,7 @@ if [ "$skipped" -gt 0 ]; then
 fi
 if [ "$PLUGIN_MODE" -eq 1 ]; then
   dup=0
-  for loose in "rules/handover.md" "rules/skills-policy.md" "rules/verification.md" "skills/init-agent-setup/SKILL.md" "skills/graduate-gotchas/SKILL.md" "skills/no-comments/SKILL.md"; do
+  for loose in "rules/handover.md" "rules/skills-policy.md" "rules/verification.md" "skills/init-agent-setup/SKILL.md" "skills/graduate-gotchas/SKILL.md" "skills/no-comments/SKILL.md" "skills/review-now/SKILL.md"; do
     if [ -e "${TARGET_DIR}/${loose}" ] || [ -L "${TARGET_DIR}/${loose}" ]; then
       dup=1
       break

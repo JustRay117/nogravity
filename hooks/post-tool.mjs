@@ -1,9 +1,12 @@
 import path from "node:path";
 import {
+  NEW_MODULE_REVIEW_LINES,
   SHELL_TOOLS,
   WRITE_TOOLS,
   computeCodeWorktreeSnapshot,
+  countFileLines,
   diffWorktreeSnapshots,
+  extractApplyPatchAddedPaths,
   extractCommand,
   extractCommandExecutables,
   extractEventContext,
@@ -12,6 +15,9 @@ import {
   getStateFile,
   isIgnorableProbeCommand,
   isLearningTargetFile,
+  isReviewableCodeFile,
+  isTestFile,
+  isUntrackedGitFile,
   isVerifiableCodeFile,
   isVerificationCommand,
   normalizePath,
@@ -40,6 +46,9 @@ if (!hadError && WRITE_TOOLS.has(toolName)) {
 
   if (verifiable.length > 0 || wroteLearning) {
     const state = readState(stateFile);
+    const addedPatchRels = extractApplyPatchAddedPaths(args).map((p) =>
+      cwd ? normalizePath(path.relative(path.resolve(cwd), path.resolve(cwd, p))) : normalizePath(p)
+    );
     if (verifiable.length > 0) {
       for (const targetPath of verifiable) {
         const rel = cwd
@@ -47,6 +56,32 @@ if (!hadError && WRITE_TOOLS.has(toolName)) {
           : normalizePath(targetPath);
         if (!state.dirtyFiles.includes(rel)) {
           state.dirtyFiles.push(rel);
+        }
+        if (isTestFile(rel)) {
+          state.touchedTestFile = true;
+          state.largeNewModules = {};
+        } else {
+          const pendIdx = state.pendingNewFiles.indexOf(rel);
+          const wasPendingNew = pendIdx >= 0;
+          if (wasPendingNew) state.pendingNewFiles.splice(pendIdx, 1);
+          const wasPreExisting = state.preExistingFiles.includes(rel);
+          const isCreateTool =
+            toolName === "write_file" || toolName === "write_to_file" || toolName === "write";
+          const isStandaloneCreate =
+            !wasPreExisting &&
+            ((isCreateTool && args.Overwrite !== true && args.Append !== true) ||
+              addedPatchRels.includes(rel));
+          if ((wasPendingNew || isStandaloneCreate) && !state.createdCodeFiles.includes(rel)) {
+            state.createdCodeFiles.push(rel);
+          }
+          if (!state.touchedTestFile && state.createdCodeFiles.includes(rel) && isReviewableCodeFile(targetPath, cwd)) {
+            const lines = countFileLines(targetPath, cwd);
+            if (lines >= NEW_MODULE_REVIEW_LINES) {
+              state.largeNewModules[rel] = lines;
+            } else {
+              delete state.largeNewModules[rel];
+            }
+          }
         }
       }
       state.verifyRevision = (state.verifyRevision || 0) + 1;
@@ -91,10 +126,32 @@ if (SHELL_TOOLS.has(toolName)) {
       if (current.worktreeFiles !== null) {
         const changed = diffWorktreeSnapshots(current.worktreeFiles, afterSnap);
         if (changed.length > 0) {
+          const prevWorktree = current.worktreeFiles;
           const s = mutateState();
           for (const rel of changed) {
             if (!s.dirtyFiles.includes(rel)) {
               s.dirtyFiles.push(rel);
+            }
+            if (isTestFile(rel)) {
+              s.touchedTestFile = true;
+              s.largeNewModules = {};
+            } else if (!s.touchedTestFile && isReviewableCodeFile(rel, cwd)) {
+              const lines = countFileLines(rel, cwd);
+              if (lines >= NEW_MODULE_REVIEW_LINES) {
+                const isNew =
+                  s.createdCodeFiles.includes(rel) ||
+                  (prevWorktree[rel] === undefined &&
+                    !s.preExistingFiles.includes(rel) &&
+                    isUntrackedGitFile(cwd, rel));
+                if (isNew) {
+                  if (!s.createdCodeFiles.includes(rel)) {
+                    s.createdCodeFiles.push(rel);
+                  }
+                  s.largeNewModules[rel] = lines;
+                }
+              } else if (s.largeNewModules[rel]) {
+                delete s.largeNewModules[rel];
+              }
             }
           }
           s.verifyRevision = (s.verifyRevision || 0) + 1;

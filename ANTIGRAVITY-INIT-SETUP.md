@@ -10,16 +10,16 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 
 | Layer | Location | Scope | Purpose |
 | --- | --- | --- | --- |
-| **Global rules & skills** | `~/.gemini/config/plugins/nogravity/` *(plugin)* or<br>`~/.gemini/config/rules/` & `skills/` *(Windows: `%USERPROFILE%\.gemini\config\`)* | Every project on this machine | Universal agent rules (`trigger: always_on`), `/init-agent-setup`, `/graduate-gotchas`, `/no-comments`, and optional deterministic hooks (`hooks.json`). |
+| **Global rules & skills** | `~/.gemini/config/plugins/nogravity/` *(plugin)* or<br>`~/.gemini/config/rules/` & `skills/` *(Windows: `%USERPROFILE%\.gemini\config\`)* | Every project on this machine | Universal agent rules (`trigger: always_on`), `/init-agent-setup`, `/graduate-gotchas`, `/no-comments`, `/review-now`, and optional deterministic hooks (`hooks.json`). |
 | **Project files** | `<repo>/GEMINI.md`<br>`<repo>/HANDOVER.md`<br>`<repo>/.agents/`<br>`<repo>/check.sh` *(or `check.ps1`)* | Single repository | Project-specific memory, rules, runbooks, verification checks, and private local metadata. Workspace rules override global rules on conflict. |
 
-### Global Rules Active in Every Project (`~9.1 KB` core / `~11.9 KB` with both optional rules)
+### Global Rules Active in Every Project (`~9.8 KB` core / `~12.6 KB` with both optional rules)
 
 | File | Size | Trigger | What it enforces |
 | --- | ---: | --- | --- |
 | `~/.gemini/config/rules/handover.md` | ~3.7 KB | `always_on` | Read `HANDOVER.md` when starting or resuming project work (skip pure Q&A; check staleness via `git log -n 1 --format=%h -- HANDOVER.md` when tracked & clean, Header fallback when untracked/ignored/modified, skipping git checks outside a git work tree); update only when it already exists (or user asks), after checks pass or wrap-up (<150 lines, pruned, excluded via git `info/exclude` by default or tracked/gitignored per repo setup, automatic 1-line **Solved Gotcha** logging on non-obvious recoveries or repeatable repo-specific corrections into existing `local.md` rotating past ~15 KB to `.agents/local-history.md`, or `GEMINI.md` / `.agents/rules/project.md` / cross-client `AGENTS.md` / `CLAUDE.md` — preferring graduation into tests, lint rules, or read-only `check.sh`/`check.ps1` checks and pruning prose for repeatable mechanically checkable codebase traps, no secrets or real private IPs/hostnames when tracked). |
 | `~/.gemini/config/rules/skills-policy.md` | ~2.0 KB | `always_on` | Auto-create/update `.agents/skills/<name>/SKILL.md` (`name` matching folder) only in initialized repos (`.agents/skills/` alongside `GEMINI.md`, `.agents/rules/project.md`, `HANDOVER.md`, or `.agents/rules/local.md`, excluding inspected/patched third-party repos) or when user asks, and only when workflow is multi-step (3+), project-specific, and repeatable; never `git add`/commit before user review; no secrets or real server names/IPs. |
-| `~/.gemini/config/rules/verification.md` | ~3.4 KB | `always_on` | Require observed evidence before making claims or edits (inspect files, cross-file exports/symbols, configs, prove bug root causes, ask when ambiguous) and fresh verification output run directly (without pipe-masking exit codes unless `pipefail` is enabled) after the final edit before claiming code, scripts, or configs are fixed/complete (prefer `./check.sh` or `./check.ps1` on Windows, no stale passes — post-check `HANDOVER.md` or 1-line prose gotcha logs don't invalidate code verification unless doc/frontmatter checks apply, while graduating gotchas into tests/lint/`check.sh` does; concise summary, all-`SKIP` exit `0` counts as unverified, flag syntax/single-file-only unexecuted paths as not runtime-verified, non-destructive, skip non-code and pure prose/markdown turns). |
+| `~/.gemini/config/rules/verification.md` | ~4.1 KB | `always_on` | Require observed evidence before making claims or edits (inspect files, cross-file exports/symbols, configs, prove bug root causes, ask when ambiguous) and fresh verification output run directly (without pipe-masking exit codes unless `pipefail` is enabled) after the final edit before claiming code, scripts, or configs are fixed/complete (prefer `./check.sh` or `./check.ps1` on Windows, no stale passes — post-check `HANDOVER.md` or 1-line prose gotcha logs don't invalidate code verification unless doc/frontmatter checks apply, while graduating gotchas into tests/lint/`check.sh` does; concise summary, all-`SKIP` exit `0` counts as unverified, flag syntax/single-file-only unexecuted paths as not runtime-verified, verify negative/boundary failure modes rather than happy paths alone, non-destructive, skip non-code and pure prose/markdown turns). |
 | `~/.gemini/config/rules/graphify.md` *(optional)* | ~1.1 KB | `always_on` | When `graphify-out/graph.json` exists (noting `graphify-out/` is typically gitignored), query it first when the target file/line isn't already known (`def`, `callers`, `callees`, `chain`, `outline`, `query`); use `grep`/`read_file` directly for literal strings, error text, config values, or small config/manifest/doc files; falls back immediately on missing CLI, errors, uncommitted symbols, or stale line numbers. Optional if `/init-agent-setup` scaffolds `.agents/rules/graphify.md` per-repo. |
 | `~/.gemini/config/rules/git-commands.md` *(optional)* | ~1.7 KB | `always_on` | Keep read-only git commands (`status`, `diff`, `log`, `show`, `rev-parse`, `ls-files`, `check-ignore`, `tag -l`, `branch --list`/`--show-current`, `remote -v`, `config --get`/`--list`) sandboxed; run any other git command writing `.git/` or using the network (confirming destructive variants like `--hard`, `--force`, `clean -f`) plus explicit git-metadata operations (`info/exclude`, `graphify hook install`) directly with `BypassSandbox: true`; separate prefix-matchable commands from workspace root (no `&&` or `;`, no `cd <dir> &&` or `cd <dir>;`, avoid unnecessary `git -C`). |
 
@@ -30,6 +30,7 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 | `/init-agent-setup` | `~/.gemini/config/skills/init-agent-setup/SKILL.md` | Scaffolds the standard project setup below. |
 | `/graduate-gotchas` | `~/.gemini/config/skills/graduate-gotchas/SKILL.md` | Audits accumulated Solved Gotchas / Lessons already paid for and graduates checkable ones into tests, lint rules, or `check.sh` / `check.ps1` before pruning prose. |
 | `/no-comments` | `~/.gemini/config/skills/no-comments/SKILL.md` | Audits code diffs or selected files for comment slop, lint/type suppressions, and fragile constraint comments using a fresh read-only auditor pass. |
+| `/review-now` | `~/.gemini/config/skills/review-now/SKILL.md` | Runs an adversarial failure-mode review on the active diff or selected files using a fresh read-only auditor pass and proves fixes with real offline negative-path unit tests. |
 | `graphify` *(optional / installed separately)* | `~/.gemini/config/skills/graphify/SKILL.md` | Builds and queries a local offline code/knowledge graph in `graphify-out/`. |
 
 ---
@@ -255,6 +256,7 @@ Never guess facts you can inspect, and never claim a bug is fixed, tests pass, o
 - **No stale passes:** Any edit made *after* a passing run invalidates that pass — re-run the check before declaring completion (updating `HANDOVER.md` or logging 1-line prose gotchas in `.agents/rules/local.md`, `GEMINI.md`, or `.agents/rules/project.md` after code checks pass does not invalidate code verification unless a doc/frontmatter check applies; graduating a gotcha into tests, lint rules, or `check.sh`/`check.ps1` **does** require re-running checks).
 - **Report concisely:** Cite the command run and a concise pass/fail/skip summary (do not dump raw passing logs; include relevant error output only when a check fails).
 - **Be explicit when unverified (no false greens):** If verification cannot be run (missing local tool, no test suite, sandbox restriction, or external/production environment) — or if `./check.sh` / `./check.ps1` exits `0` with all checks `SKIP` — treat it as **unverified** (not a pass) and explicitly state what was not verified and why. Likewise, passing syntax or single-file lint checks does not prove unexecuted branches (e.g., credential-gated or external-API paths): if a modified code path was neither cross-file type/symbol-checked nor executed by a test (or mocked/dry-run seam), explicitly report that path as not runtime-verified.
+- **Verify failure modes, not just happy paths:** For new scripts, modules, or state-changing/infra logic, do not stop at static checks or a happy-path run. Check and test negative/boundary cases (using offline mocked/dry-run unit tests when live services are involved): **(1) empty / 0-item inputs** (no vacuous pass), **(2) external command/API errors & timeouts** (fail closed; never coerce non-zero exits into `[]`/`false`/"none"), **(3) falsy values (`0`, `""`, `false` vs. unset) & partial updates** (preserve existing fields), and **(4) multi-value/duplicate, parser-output, & CLI flag-ordering edges**. Explicitly report any failure mode that was not exercised.
 - **Stay non-destructive:** Never run auto-fixers (`--fix`), deploys, migrations, or production mutations just to verify without explicit user confirmation.
 - **Skip non-code turns:** Do not run verification commands for pure Q&A, explanations, or planning turns, and skip full code checks for pure prose/markdown edits unless a doc, link, or frontmatter check applies.
 ````
@@ -309,7 +311,7 @@ Only create files that do not already exist:
    - Delegate to existing canonical lint/test scripts (`Makefile`, `justfile`, `package.json` scripts — including any `pre*`/`post*` npm lifecycle hooks) when present **after inspecting their definitions to confirm they are read-only** instead of duplicating flags; otherwise tailor to installed tools for the detected stack across **three verification tiers** so multi-file code never passes with a syntax-only false green:
      1. *Syntax baseline:* e.g., Python `py_compile`, Shell `bash -n`, PowerShell parser AST, JS `node --check`, Terraform `fmt -check`.
      2. *Cross-file symbol/type resolution (do not stop at single-file linters like `pyflakes` or plain `shellcheck` on multi-file repos):* e.g., Python `pyright`/`basedpyright`/`mypy`/`pylint` (or a tiny zero-dependency Python `ast` cross-module export/attribute check when none is installed), JS/TS `tsc --noEmit` (with `--allowJs --checkJs` for plain JS) or import-resolving lint, Shell `shellcheck -x` (follow `source`d files), Go `go vet`/`go test`, Rust `cargo check`, Terraform `validate`.
-     3. *Behavioral tests:* run the repo's test suite (`pytest`, `node --test`, `go test`, etc.) and prefer offline mocked/dry-run unit tests for credential-gated or external-API paths so orchestration branches actually execute locally.
+     3. *Behavioral tests:* run the repo's test suite (`pytest`, `python3 -m unittest discover`, `node --test`, `go test`, etc.) — wiring zero-dependency stdlib unit tests when no external test runner is installed — and prefer offline mocked/dry-run unit tests covering both credential-gated/external-API branches and negative paths (empty inputs, non-zero command exits, falsy values, partial updates, CLI arg ordering) so logic bugs are caught locally.
    - If `gitleaks` is installed, optionally add a read-only secret scan (`gitleaks dir --no-banner` on v8.19+, or `gitleaks detect --no-git --no-banner` / `gitleaks protect --staged --no-banner` on older v8 installs).
    - Print a clear pass/fail/skip summary and fail on skipped checks only under `--strict` / `-Strict`. On an empty or docs/config-only repo with no applicable checks, report `SKIP` and exit `0` (failing only under strict mode).
 
@@ -483,4 +485,62 @@ Independently verify every flagged item against the actual file (do not trust th
 1. If any files were edited, run `./check.sh` (or `./check.ps1` on Windows) or the repo's relevant tests/linter/typechecker **after** the final edit and confirm a fresh pass (an all-`SKIP` exit `0` is unverified, not a pass).
 2. Confirm with `git diff` (when in a git repo) that edits stayed strictly within the audited scope and no directives, licenses, or genuine "why" invariants were accidentally dropped.
 3. Report a concise summary: counts for `DELETE`, `FLAG SUPPRESSION`, `ENCODE CONSTRAINT`, `REWRITE CODE`, and `KEEP`, files changed, verification command results, and any remaining items waiting on user approval.
+````
+
+### 6.9 `~/.gemini/config/skills/review-now/SKILL.md`
+
+````markdown
+---
+name: review-now
+description: Runs an adversarial failure-mode review on the active diff or selected files using a fresh read-only auditor pass to catch fail-open errors, vacuous empty-input false greens, parser quirks, state-clobbering partial updates, multi-value collisions, falsy/boundary bugs, and inherited unsafe patterns, then proves fixes with real offline negative-path unit tests. Use when running /review-now, auditing a new script/module or infra tool before handoff, or trying to break changes before commit.
+---
+
+# Adversarial Failure-Mode Review (`/review-now`)
+
+Runs a structured "try to break it" review against your active diff or selected files with **0 always-on tokens** and a fresh read-only auditor pass (`research` subagent when available) so happy-path blind spots, fail-open bugs, and subtle parser/boundary traps are caught and proven with real negative-path tests before handoff or commit.
+
+## Safety Rules
+- **Stay strictly in scope:** Audit only files the user explicitly selected or files/lines touched by the active git diff (including newly added untracked source files) — never refactor unrelated code.
+- **Never touch production or live state to test:** Prove negative paths and edge cases with isolated offline mocks, temp directories, or stdlib unit tests (`python3 -m unittest`, `node --test`, `pytest`, `go test`, etc.) — never run destructive commands, live cloud mutations, or real cutovers to verify.
+- **Independently verify every finding before editing:** Never trust the auditor summary blindly — read the exact code paths and confirm each reported failure mode is real before patching.
+- **Respect secret & protected-path guards:** When testing failure cases, use isolated temp fixtures outside `.agents/` and never write synthetic credentials into memory/rule files.
+- **Confirm structural/contract changes:** In audit-only requests, make no edits at all. Ask before changing public CLI contracts, shared lint/CI configs, or `check.sh`/`check.ps1` if not already approved.
+
+## Steps
+
+### 1. Define scope (read-only)
+Determine the exact file and line scope:
+- If the user named specific files, modules, or paths, use those.
+- Otherwise, inspect the active git diff against the default branch (or `HEAD` if there is no base branch), including staged changes, unstaged changes, and newly added untracked source files.
+- If the repo is clean and no files were specified, report that there are no scoped changes to review and stop.
+
+### 2. Run a fresh read-only adversarial pass ("try to break it")
+Spawn a read-only `research` subagent (if subagents are available; otherwise perform a dedicated read-only adversarial pass yourself before editing) with zero author bias. Instruct it to **assume the code contains hidden production bugs** and interrogate every function, parser, CLI handler, and safety gate against these 7 failure-mode classes:
+
+1. **`FAIL-OPEN`** — Non-zero exits, timeouts, or network/API errors swallowed or coerced into `[]`, `false`, `""`, or `"none"` so a preflight or safety gate reports OK on failure.
+2. **`VACUOUS-PASS`** — Empty input, `0` records, or a missing upstream list finishing a loop with `errors == 0` and reporting "safe to proceed".
+3. **`PARSER-QUIRK`** — Fragile parsing of external CLI or protocol output (e.g., `+short` CNAME/extra lines, split/quoted strings, naive whitespace splitting, locale/CRLF/stderr nuances).
+4. **`STATE-CLOBBER`** — Partial updates overwriting existing fields (TTLs, tags, configs) when optional flags are omitted, or non-idempotent retries failing mid-batch.
+5. **`MULTI-VALUE / COLLISION`** — Duplicate keys, multi-IP / round-robin / multi-record sets, ordering assumptions, or partial-batch errors leaving inconsistent state.
+6. **`FALSY / BOUNDARY`** — `x or default` / `x || default` clobbering `0`, `""`, or `false`; missing min/max range validation; CLI flag placement before vs. after subcommands (e.g., shared-parent `argparse` default-reset traps); off-by-one bounds.
+7. **`INHERITED-UNSAFE`** — Draft helper assumptions or loose error handling copied into a stricter production, cutover, delete, or security gate.
+
+Require each finding to cite exact `file:line`, concrete trigger input/condition, and impact.
+
+### 3. Filter false positives and present the audit
+Independently inspect every reported finding in the actual source files:
+- Discard false positives, out-of-scope nits, and purely hypothetical concerns already prevented by callers or types.
+- Rank confirmed bugs by severity (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`) and present a concise table:
+  `Location | Class | Severity | Failure Mode & Trigger | Proposed Fix & Negative Test`
+- If the user asked for an audit only, stop here. Otherwise, confirm any changes that alter public CLI/API contracts, shared lint/CI configs, or `check.sh`/`check.ps1`.
+
+### 4. Fix confirmed bugs and prove with real negative-path tests
+- Apply minimal, targeted fixes for confirmed bugs.
+- **Execute real negative and boundary tests** (prefer zero-dependency stdlib unit tests such as `python3 -m unittest` or `node --test`, or the repo's existing test runner) that fail *before* the fix and pass *after* — explicitly covering empty inputs, mocked non-zero/timeout external calls, falsy values (`0`, `""`, `false`), partial updates, duplicates, and CLI flag placement (which catches subtle library traps that look right on paper).
+- Wire persistent negative-path test suites into `./check.sh` / `./check.ps1` (with user confirmation when modifying shared check/CI configs) so future edits stay protected.
+
+## Verification Step
+1. Run the new/updated negative-path tests and `./check.sh` (or `./check.ps1` on Windows) **after** the final edit and confirm a fresh pass (an all-`SKIP` exit `0` is unverified, not a pass).
+2. Confirm with `git diff` (when in a git repo) that edits stayed strictly within scope and introduced no regressions.
+3. Report a concise summary: confirmed bugs fixed (by class and severity), false positives discarded, negative-path tests added and executed, verification command results, and any remaining failure modes that could not be exercised locally.
 ````

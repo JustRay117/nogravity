@@ -28,7 +28,7 @@ export const ALLOWED_PLUGIN_KEYS = new Set([
 ]);
 
 export const CORE_RULES = ["handover.md", "skills-policy.md", "verification.md"];
-export const CORE_SKILLS = ["graduate-gotchas", "init-agent-setup", "no-comments"];
+export const CORE_SKILLS = ["graduate-gotchas", "init-agent-setup", "no-comments", "review-now"];
 
 const FIXED_LF_FILES = [
   "install.sh",

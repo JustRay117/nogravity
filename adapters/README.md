@@ -8,7 +8,7 @@ The hook scripts auto-detect the host client protocol at runtime:
 - **Claude Code & OpenAI Codex CLI:** reads `hook_event_name`, `tool_name`, `tool_input`, `tool_response`, `session_id`, `stop_hook_active` and emits:
   - `PreToolUse`: `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny" | "ask", "permissionDecisionReason": "..."}}` (or `{}` when no guardrail trips, so normal client permission prompts are never bypassed).
   - `PostToolUse`: `{}` (tracks edited code files, clears them only on passing read-only verification commands, and tracks non-probe shell failure → recovery cycles).
-  - `Stop`: `{"decision": "block", "reason": "..."}` once when code edits remain unverified—or once for repo-scoped auto-learning reflection (preferring deterministic check graduation over prose bloat, with a `/graduate-gotchas` hint once ≥8 prose gotchas or ≥12 KB `local.md` accumulate) after verified failure recovery in initialized repos (`.agents/rules/local.md`, `GEMINI.md`, `.agents/rules/project.md`, or `CLAUDE.md`/`AGENTS.md` paired with `HANDOVER.md` or a `Lessons already paid for`/`Solved Gotchas` section)—or `{}` when clean / when `stop_hook_active` is `true`.
+  - `Stop`: `{"decision": "block", "reason": "..."}` once when code edits remain unverified—or once for an adversarial-review nudge when a brand-new non-test code module (≥150 lines) was created with no test edits in the session—or once for repo-scoped auto-learning reflection (preferring deterministic check graduation over prose bloat, with a `/graduate-gotchas` hint once ≥8 prose gotchas or ≥12 KB `local.md` accumulate) after verified failure recovery in initialized repos (`.agents/rules/local.md`, `GEMINI.md`, `.agents/rules/project.md`, or `CLAUDE.md`/`AGENTS.md` paired with `HANDOVER.md` or a `Lessons already paid for`/`Solved Gotchas` section)—or `{}` when clean / when `stop_hook_active` is `true`.
 
 `adapters/` is never copied into Antigravity's plugin install, so Antigravity users pay zero extra bytes.
 
@@ -20,11 +20,12 @@ The hook scripts auto-detect the host client protocol at runtime:
 
 1. **Core rules** (Claude Code loads `~/.claude/rules/*.md` unconditionally when no `paths` frontmatter is set and ignores unknown frontmatter keys):
    ```bash
-   mkdir -p ~/.claude/rules ~/.claude/skills/init-agent-setup ~/.claude/skills/graduate-gotchas ~/.claude/skills/no-comments
+   mkdir -p ~/.claude/rules ~/.claude/skills/init-agent-setup ~/.claude/skills/graduate-gotchas ~/.claude/skills/no-comments ~/.claude/skills/review-now
    cp -i rules/handover.md rules/skills-policy.md rules/verification.md ~/.claude/rules/
    cp -i skills/init-agent-setup/SKILL.md ~/.claude/skills/init-agent-setup/
    cp -i skills/graduate-gotchas/SKILL.md ~/.claude/skills/graduate-gotchas/
    cp -i skills/no-comments/SKILL.md ~/.claude/skills/no-comments/
+   cp -i skills/review-now/SKILL.md ~/.claude/skills/review-now/
    ```
    *(Alternatively, append `adapters/AGENTS.core.md` to `~/.claude/CLAUDE.md`.)*
 
@@ -37,11 +38,12 @@ The hook scripts auto-detect the host client protocol at runtime:
 
 1. **Core rules & skills:**
    ```bash
-   mkdir -p ~/.codex ~/.agents/skills/init-agent-setup ~/.agents/skills/graduate-gotchas ~/.agents/skills/no-comments
+   mkdir -p ~/.codex ~/.agents/skills/init-agent-setup ~/.agents/skills/graduate-gotchas ~/.agents/skills/no-comments ~/.agents/skills/review-now
    cp -i adapters/AGENTS.core.md ~/.codex/AGENTS.md
    cp -i skills/init-agent-setup/SKILL.md ~/.agents/skills/init-agent-setup/
    cp -i skills/graduate-gotchas/SKILL.md ~/.agents/skills/graduate-gotchas/
    cp -i skills/no-comments/SKILL.md ~/.agents/skills/no-comments/
+   cp -i skills/review-now/SKILL.md ~/.agents/skills/review-now/
    ```
    *(If `~/.codex/AGENTS.md` already exists, append `adapters/AGENTS.core.md` instead of overwriting.)*
 
@@ -55,11 +57,12 @@ The hook scripts auto-detect the host client protocol at runtime:
 OpenCode natively reads `~/.config/opencode/AGENTS.md` and `~/.agents/skills/`:
 
 ```bash
-mkdir -p ~/.config/opencode ~/.agents/skills/init-agent-setup ~/.agents/skills/graduate-gotchas ~/.agents/skills/no-comments
+mkdir -p ~/.config/opencode ~/.agents/skills/init-agent-setup ~/.agents/skills/graduate-gotchas ~/.agents/skills/no-comments ~/.agents/skills/review-now
 cp -i adapters/AGENTS.core.md ~/.config/opencode/AGENTS.md
 cp -i skills/init-agent-setup/SKILL.md ~/.agents/skills/init-agent-setup/
 cp -i skills/graduate-gotchas/SKILL.md ~/.agents/skills/graduate-gotchas/
 cp -i skills/no-comments/SKILL.md ~/.agents/skills/no-comments/
+cp -i skills/review-now/SKILL.md ~/.agents/skills/review-now/
 ```
 
 *(If `~/.config/opencode/AGENTS.md` already exists, append `adapters/AGENTS.core.md` instead of overwriting. Runtime `hooks/*.mjs` adapters are currently scoped to Antigravity, Claude Code, and OpenAI Codex CLI; OpenCode uses the portable rules and skills layer.)*
@@ -70,7 +73,7 @@ cp -i skills/no-comments/SKILL.md ~/.agents/skills/no-comments/
 
 Cursor supports root `AGENTS.md` and `.agents/skills/` directly. For global or per-repo rule reuse:
 
-- Copy `adapters/AGENTS.core.md` into your project `AGENTS.md` (or User Rules), and copy `skills/init-agent-setup/SKILL.md`, `skills/graduate-gotchas/SKILL.md`, and `skills/no-comments/SKILL.md` into `.agents/skills/` when bootstrapping or auditing repos.
+- Copy `adapters/AGENTS.core.md` into your project `AGENTS.md` (or User Rules), and copy `skills/init-agent-setup/SKILL.md`, `skills/graduate-gotchas/SKILL.md`, `skills/no-comments/SKILL.md`, and `skills/review-now/SKILL.md` into `.agents/skills/` when bootstrapping or auditing repos.
 - *(Runtime `hooks/*.mjs` adapters are currently scoped to Antigravity, Claude Code, and OpenAI Codex CLI; Cursor uses the portable rules and skills layer.)*
 
 ---

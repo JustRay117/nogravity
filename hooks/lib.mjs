@@ -47,6 +47,45 @@ const NON_CODE_BASENAMES = new Set([
   ".editorconfig",
 ]);
 
+export const NEW_MODULE_REVIEW_LINES = 150;
+
+const REVIEWABLE_CODE_EXTS = new Set([
+  ".py",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".ts",
+  ".mts",
+  ".cts",
+  ".jsx",
+  ".tsx",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".ps1",
+  ".psm1",
+  ".go",
+  ".rs",
+  ".c",
+  ".cc",
+  ".cpp",
+  ".h",
+  ".hpp",
+  ".java",
+  ".kt",
+  ".kts",
+  ".cs",
+  ".rb",
+  ".php",
+  ".swift",
+  ".ex",
+  ".exs",
+  ".lua",
+  ".pl",
+  ".tf",
+  ".hcl",
+]);
+
 const SECRET_PATTERNS = [
   {
     label: "private key header",
@@ -403,6 +442,17 @@ export function extractWritePaths(args = {}) {
   return paths;
 }
 
+export function extractApplyPatchAddedPaths(args = {}) {
+  const patchText = typeof args.patch === "string" ? args.patch : typeof args.input === "string" ? args.input : "";
+  if (!patchText) return [];
+  const paths = [];
+  for (const match of patchText.matchAll(/^\*\*\*\s+Add\s+File:\s*(.+)$/gm)) {
+    const p = match[1].trim();
+    if (p && !paths.includes(p)) paths.push(p);
+  }
+  return paths;
+}
+
 export function extractWriteTexts(args = {}) {
   const texts = [];
   for (const key of [
@@ -638,6 +688,85 @@ export function isVerifiableCodeFile(filePath, cwd, artifactDir) {
   if (NON_CODE_EXTS.has(ext)) return false;
 
   return true;
+}
+
+export function isTestFile(filePath) {
+  if (!filePath) return false;
+  const norm = normalizePath(filePath).replace(/\/+$/, "");
+  const lower = norm.toLowerCase();
+  if (/(?:^|\/)(?:tests?|__tests__|specs?|e2e)(?:\/|$)/.test(lower)) return true;
+  const base = norm.split("/").pop() || "";
+  const baseLower = base.toLowerCase();
+  if (/^(?:test|spec)[_.-]/.test(baseLower)) return true;
+  if (/^(?:test|spec)\.[^.]+$/.test(baseLower)) return true;
+  if (/[_.-](?:test|tests|spec|specs)\.[^.]+$/.test(baseLower)) return true;
+  if (/[a-z0-9](?:Test|Tests|Spec|Specs)\.[^.]+$/.test(base)) return true;
+  return false;
+}
+
+export function isReviewableCodeFile(filePath, cwd) {
+  if (!filePath || isTestFile(filePath)) return false;
+  const norm = normalizePath(filePath).replace(/\/+$/, "");
+  const baseLower = (norm.split("/").pop() || "").toLowerCase();
+  if (!baseLower) return false;
+  if (
+    baseLower.endsWith(".d.ts") ||
+    baseLower.endsWith(".min.js") ||
+    baseLower.endsWith(".min.mjs") ||
+    baseLower.endsWith(".min.cjs")
+  ) {
+    return false;
+  }
+  const ext = path.posix.extname(baseLower);
+  if (REVIEWABLE_CODE_EXTS.has(ext)) return true;
+  if (!ext) {
+    try {
+      const abs = cwd ? path.resolve(cwd, filePath) : path.resolve(filePath);
+      const fd = fs.openSync(abs, "r");
+      try {
+        const buf = Buffer.alloc(2);
+        const bytesRead = fs.readSync(fd, buf, 0, 2, 0);
+        return bytesRead === 2 && buf[0] === 0x23 && buf[1] === 0x21;
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function countFileLines(filePath, cwd) {
+  if (!filePath) return 0;
+  try {
+    const abs = cwd ? path.resolve(cwd, filePath) : path.resolve(filePath);
+    const st = fs.statSync(abs);
+    if (!st.isFile() || st.size === 0 || st.size > 524288) return 0;
+    const text = fs.readFileSync(abs, "utf8");
+    if (!text) return 0;
+    const parts = text.split(/\r?\n/);
+    return text.endsWith("\n") ? parts.length - 1 : parts.length;
+  } catch {
+    return 0;
+  }
+}
+
+export function isUntrackedGitFile(cwd, relPath, timeoutMs = 600) {
+  if (!cwd || !relPath || timeoutMs <= 0) return false;
+  try {
+    const out = execFileSync("git", ["status", "--porcelain", "--", relPath], {
+      cwd,
+      encoding: "utf8",
+      timeout: timeoutMs,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const firstLine = out.split(/\r?\n/).find((line) => line.length >= 4) || "";
+    const code = firstLine.slice(0, 2);
+    return code === "??" || code[0] === "A";
+  } catch {
+    return false;
+  }
 }
 
 function isVerifierSegment(rawSeg) {
@@ -2306,6 +2435,12 @@ export function defaultState() {
     recoveredAfterFailure: false,
     learnedThisCycle: false,
     reflectionNudged: false,
+    pendingNewFiles: [],
+    preExistingFiles: [],
+    createdCodeFiles: [],
+    largeNewModules: {},
+    touchedTestFile: false,
+    reviewNudgedFiles: [],
     worktreeFiles: null,
     updatedAt: 0,
   };
@@ -2323,6 +2458,15 @@ export function readState(stateFile) {
         verifyNudgedKey: typeof parsed.verifyNudgedKey === "string" ? parsed.verifyNudgedKey : "",
         failedCommands: Array.isArray(parsed.failedCommands) ? parsed.failedCommands : [],
         failedExecutables: Array.isArray(parsed.failedExecutables) ? parsed.failedExecutables : [],
+        pendingNewFiles: Array.isArray(parsed.pendingNewFiles) ? parsed.pendingNewFiles : [],
+        preExistingFiles: Array.isArray(parsed.preExistingFiles) ? parsed.preExistingFiles : [],
+        createdCodeFiles: Array.isArray(parsed.createdCodeFiles) ? parsed.createdCodeFiles : [],
+        largeNewModules:
+          parsed.largeNewModules && typeof parsed.largeNewModules === "object" && !Array.isArray(parsed.largeNewModules)
+            ? parsed.largeNewModules
+            : {},
+        touchedTestFile: parsed.touchedTestFile === true,
+        reviewNudgedFiles: Array.isArray(parsed.reviewNudgedFiles) ? parsed.reviewNudgedFiles : [],
         worktreeFiles:
           parsed.worktreeFiles && typeof parsed.worktreeFiles === "object" && !Array.isArray(parsed.worktreeFiles)
             ? parsed.worktreeFiles

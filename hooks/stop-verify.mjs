@@ -1,10 +1,13 @@
 import {
   GOTCHA_GRADUATION_THRESHOLD,
+  NEW_MODULE_REVIEW_LINES,
   analyzeGotchaBacklog,
+  countFileLines,
   detectCheckScript,
   detectClientProtocol,
   detectLearningTargets,
   getStateFile,
+  isReviewableCodeFile,
   readState,
   readStdinJson,
   writeJson,
@@ -63,7 +66,57 @@ if (state.dirtyFiles && state.dirtyFiles.length > 0) {
   }
 }
 
-// Priority 2: repo-scoped automatic learning reflection after verified recovery in initialized repos.
+// Priority 2: one-shot adversarial-review nudge when a substantial new non-test code module
+// (>= 150 lines) was created with no accompanying test file edits in this session.
+if (!state.touchedTestFile && state.largeNewModules && Object.keys(state.largeNewModules).length > 0) {
+  const nudgedSet = new Set(state.reviewNudgedFiles || []);
+  const pendingReview = [];
+  let prunedStale = false;
+  for (const [rel, recordedLines] of Object.entries(state.largeNewModules)) {
+    if (nudgedSet.has(rel)) {
+      delete state.largeNewModules[rel];
+      prunedStale = true;
+      continue;
+    }
+    if (cwd && !isReviewableCodeFile(rel, cwd)) {
+      delete state.largeNewModules[rel];
+      prunedStale = true;
+      continue;
+    }
+    const currentLines = cwd ? countFileLines(rel, cwd) : Number(recordedLines) || 0;
+    if (currentLines >= NEW_MODULE_REVIEW_LINES) {
+      pendingReview.push({ rel, lines: currentLines });
+    } else {
+      delete state.largeNewModules[rel];
+      prunedStale = true;
+    }
+  }
+  if (pendingReview.length > 0) {
+    for (const item of pendingReview) {
+      if (!state.reviewNudgedFiles.includes(item.rel)) {
+        state.reviewNudgedFiles.push(item.rel);
+      }
+      delete state.largeNewModules[item.rel];
+    }
+    state.updatedAt = Date.now();
+    writeState(stateFile, state);
+
+    const sample = pendingReview
+      .slice(0, 3)
+      .map((item) => `\`${item.rel}\` (${item.lines} lines)`)
+      .join(", ");
+    const extra = pendingReview.length > 3 ? ` (+${pendingReview.length - 3} more)` : "";
+    const reason =
+      `nogravity adversarial-review nudge: created substantial new non-test module(s) ${sample}${extra} with no accompanying test file edits in this session. ` +
+      `Before handing off, run \`/review-now\` (or check negative paths: empty/0-item inputs, external command errors/timeouts failing closed, falsy values/partial updates, duplicates & CLI arg ordering) and add offline mocked unit tests if appropriate — or explicitly note which failure modes remain untested.`;
+    continueStop(reason);
+  } else if (prunedStale) {
+    state.updatedAt = Date.now();
+    writeState(stateFile, state);
+  }
+}
+
+// Priority 3: repo-scoped automatic learning reflection after verified recovery in initialized repos.
 if (state.recoveredAfterFailure && !state.learnedThisCycle && !state.reflectionNudged) {
   const { hasLocalMd, hasGeminiMd, hasProjectMd, hasClaudeMd, hasAgentsMd } = detectLearningTargets(cwd);
   if (!hasLocalMd && !hasGeminiMd && !hasProjectMd && !hasClaudeMd && !hasAgentsMd) {

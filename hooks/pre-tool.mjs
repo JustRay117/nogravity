@@ -22,6 +22,8 @@ import {
   getStateFile,
   isIgnorableProbeCommand,
   isMemoryOrRuleFile,
+  isTestFile,
+  isVerifiableCodeFile,
   isVerificationCommand,
   normalizePath,
   parseShellCommands,
@@ -350,6 +352,40 @@ if (WRITE_TOOLS.has(toolName)) {
   if (protectedAsk) {
     emitPreTool(protocol, "ask", protectedAsk);
     process.exit(0);
+  }
+
+  // Record whether verifiable non-test code targets pre-exist so PostToolUse distinguishes
+  // brand-new modules from edits to existing large files.
+  if (cwd && targetPaths.length > 0) {
+    const verifiable = targetPaths.filter((p) => isVerifiableCodeFile(p, cwd, payload.artifactDirectoryPath));
+    if (verifiable.length > 0) {
+      const stateFile = getStateFile(payload);
+      const state = readState(stateFile);
+      let mutated = false;
+      for (const p of verifiable) {
+        const abs = path.resolve(cwd, p);
+        const rel = normalizePath(path.relative(path.resolve(cwd), abs));
+        if (isTestFile(rel)) continue;
+        if (fs.existsSync(abs)) {
+          if (!state.createdCodeFiles.includes(rel) && !state.preExistingFiles.includes(rel)) {
+            state.preExistingFiles.push(rel);
+            mutated = true;
+          }
+          const pendIdx = state.pendingNewFiles.indexOf(rel);
+          if (pendIdx >= 0) {
+            state.pendingNewFiles.splice(pendIdx, 1);
+            mutated = true;
+          }
+        } else if (!state.preExistingFiles.includes(rel) && !state.pendingNewFiles.includes(rel)) {
+          state.pendingNewFiles.push(rel);
+          mutated = true;
+        }
+      }
+      if (mutated) {
+        state.updatedAt = Date.now();
+        writeState(stateFile, state);
+      }
+    }
   }
 }
 
