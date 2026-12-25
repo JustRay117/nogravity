@@ -21,6 +21,9 @@ Determine the exact file and line scope:
 - If the user named specific files, modules, or paths, use those.
 - Otherwise, inspect the active git diff against the default branch (or `HEAD` if there is no base branch), including staged changes, unstaged changes, and newly added untracked source files.
 - If the repo is clean and no files were specified, report that there are no scoped changes to review and stop.
+- **Whole-codebase / untested-repo mode (Map -> Slice):** If the user explicitly asks to audit an entire or lightly tested codebase, **never** dump the whole repo into one pass (context dilution misses subtle logic bugs). Instead:
+  1. **Map deterministically first:** Run native coverage (`node --test --experimental-test-coverage`, `pytest --cov`, `go test -cover`, etc.) or inventory modules ranked by risk (state-mutating, infra/CLI, parsers, installers, auth/guards) so each slice gets concrete file paths and uncovered line ranges.
+  2. **Slice & fan out read-only auditors:** Partition into focused slices of **1–2 related modules** each. For **2–6 slices**, spawn parallel read-only `research` subagents (one per slice) while a single coordinator verifies findings and writes fixes/tests sequentially (zero merge conflicts). For **7+ independent modules**, use programmatic workflow orchestration (`run_workflow` or batched slices) to aggregate one ranked backlog before fixing slice by slice.
 
 ### 2. Run a fresh read-only adversarial pass ("try to break it")
 Spawn a read-only `research` subagent (if subagents are available; otherwise perform a dedicated read-only adversarial pass yourself before editing) with zero author bias. Instruct it to **assume the code contains hidden production bugs** and interrogate every function, parser, CLI handler, and safety gate against these 7 failure-mode classes:

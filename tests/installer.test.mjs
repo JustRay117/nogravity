@@ -26,11 +26,16 @@ function stageCheckout(destDir) {
   }
 }
 
-function runInstaller(scriptPath, args, cwd) {
+function runInstaller(scriptPath, args, cwd, extraEnv = null) {
+  const env = extraEnv ? { ...process.env, ...extraEnv } : { ...process.env };
+  if (extraEnv && Object.prototype.hasOwnProperty.call(extraEnv, "HOME") && extraEnv.HOME === undefined) {
+    delete env.HOME;
+  }
   const res = spawnSync("bash", [scriptPath, ...args], {
     cwd: cwd || path.dirname(scriptPath),
     encoding: "utf8",
     timeout: 15000,
+    env,
   });
   return {
     status: res.status,
@@ -105,7 +110,6 @@ test("install.sh: --plugin --uninstall removes .nogravity-version and optional l
     stageCheckout(checkout);
     const script = path.join(checkout, "install.sh");
 
-    // Case A: plain plugin install -> plain plugin uninstall removes .nogravity-version
     assert.equal(runInstaller(script, ["--plugin", "--target", targetA]).status, 0);
     assert.equal(fs.existsSync(path.join(targetA, ".nogravity-version")), true);
 
@@ -118,11 +122,9 @@ test("install.sh: --plugin --uninstall removes .nogravity-version and optional l
     assert.equal(fs.existsSync(path.join(targetA, "plugins", "nogravity")), false);
     assert.equal(fs.existsSync(path.join(targetA, ".nogravity-version")), false);
 
-    // Case B: plugin + --with-git-commands
     assert.equal(runInstaller(script, ["--plugin", "--with-git-commands", "--target", targetB]).status, 0);
     assert.equal(fs.existsSync(path.join(targetB, "rules", "git-commands.md")), true);
 
-    // Uninstalling plugin without --with-git-commands keeps optional rule & prints note
     const partialUninst = runInstaller(script, ["--plugin", "--uninstall", "--target", targetB]);
     assert.equal(partialUninst.status, 0, partialUninst.stderr);
     assert.equal(fs.existsSync(path.join(targetB, "plugins", "nogravity")), false);
@@ -130,7 +132,6 @@ test("install.sh: --plugin --uninstall removes .nogravity-version and optional l
     assert.equal(fs.existsSync(path.join(targetB, ".nogravity-version")), true);
     assert.match(partialUninst.stdout, /optional loose rule\(s\) remain/i);
 
-    // Re-install and uninstall with --with-git-commands removes everything including .nogravity-version
     assert.equal(runInstaller(script, ["--plugin", "--with-git-commands", "--target", targetB]).status, 0);
     const fullUninst = runInstaller(script, ["--plugin", "--with-git-commands", "--uninstall", "--target", targetB]);
     assert.equal(fullUninst.status, 0, fullUninst.stderr);
@@ -184,7 +185,126 @@ test("install.sh: symlinked checkout path matches canonical pwd -P on update and
   }
 });
 
-test("install.sh: --target rejects flag-like values such as --dry-run", { skip: !IS_POSIX }, () => {
+test("install.sh: classic loose lifecycle, symlink/dangling transitions, migration uninstall, and edge cases", { skip: !IS_POSIX }, () => {
+  const root = makeTempDir("nogravity-inst-loose-");
+  const checkout = path.join(root, "nogravity-9.9.9");
+  const target = path.join(root, "my target [1]");
+
+  try {
+    stageCheckout(checkout);
+    const script = path.join(checkout, "install.sh");
+
+    // 1. Dry-run loose + --all creates nothing
+    const dry = runInstaller(script, ["--all", "--dry-run", "--target", target]);
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.equal(fs.existsSync(target), false);
+
+    // 2. Full loose + --all install writes tarball version 9.9.9 and all 9 files
+    const inst = runInstaller(script, ["--all", "--target", target]);
+    assert.equal(inst.status, 0, inst.stderr);
+    assert.equal(fs.readFileSync(path.join(target, ".nogravity-version"), "utf8").trim(), "9.9.9");
+    assert.equal(fs.existsSync(path.join(target, "rules", "graphify.md")), true);
+    assert.equal(fs.existsSync(path.join(target, "rules", "git-commands.md")), true);
+    assert.equal(fs.existsSync(path.join(target, "skills", "review-now", "SKILL.md")), true);
+
+    // 3. Idempotent re-run reports 0 new, 9 unchanged
+    const rerun = runInstaller(script, ["--all", "--target", target]);
+    assert.equal(rerun.status, 0, rerun.stderr);
+    assert.match(rerun.stdout, /0 new, 0 replaced, 9 unchanged, 0 skipped/);
+
+    // 4. All-skipped run from newer checkout must NOT clobber .nogravity-version
+    const checkoutNew = path.join(root, "nogravity-10.0.0");
+    stageCheckout(checkoutNew);
+    for (const rel of [
+      "config/rules/handover.md",
+      "config/rules/skills-policy.md",
+      "config/rules/verification.md",
+      "config/rules/graphify.md",
+      "config/rules/git-commands.md",
+      "config/skills/init-agent-setup/SKILL.md",
+      "config/skills/graduate-gotchas/SKILL.md",
+      "config/skills/no-comments/SKILL.md",
+      "config/skills/review-now/SKILL.md",
+    ]) {
+      const f = path.join(checkoutNew, rel);
+      fs.appendFileSync(f, "\n<!-- v10 -->\n", "utf8");
+    }
+    const skipAll = runInstaller(path.join(checkoutNew, "install.sh"), ["--all", "--target", target]);
+    assert.equal(skipAll.status, 0, skipAll.stderr);
+    assert.match(skipAll.stdout, /0 new, 0 replaced, 0 unchanged, 9 skipped/);
+    assert.equal(
+      fs.readFileSync(path.join(target, ".nogravity-version"), "utf8").trim(),
+      "9.9.9",
+      "All-skipped run must not overwrite .nogravity-version",
+    );
+
+    // 5. Migration to --plugin + loose --uninstall preserves optional loose rules alongside active plugin
+    const plugInst = runInstaller(script, ["--plugin", "--target", target]);
+    assert.equal(plugInst.status, 0, plugInst.stderr);
+    assert.match(plugInst.stdout, /loose core files also exist/i);
+
+    const migUninst = runInstaller(script, ["--uninstall", "--target", target]);
+    assert.equal(migUninst.status, 0, migUninst.stderr);
+    assert.equal(fs.existsSync(path.join(target, "rules", "handover.md")), false);
+    assert.equal(fs.existsSync(path.join(target, "rules", "graphify.md")), true, "Optional rule must survive migration uninstall");
+    assert.equal(fs.existsSync(path.join(target, "rules", "git-commands.md")), true, "Optional rule must survive migration uninstall");
+    assert.equal(fs.existsSync(path.join(target, ".nogravity-version")), true);
+    assert.match(migUninst.stdout, /preserved optional loose rule/i);
+
+    // 6. Extra custom file inside plugins/nogravity/ makes dry-run agree with real run (keeps .nogravity-version)
+    fs.writeFileSync(path.join(target, "plugins", "nogravity", "custom-note.txt"), "keep\n", "utf8");
+    const dryExtra = runInstaller(script, ["--plugin", "--all", "--uninstall", "--dry-run", "--target", target]);
+    assert.equal(dryExtra.status, 0, dryExtra.stderr);
+    assert.doesNotMatch(dryExtra.stdout, /DRY-RUN\s+REMOVE .*\.nogravity-version/);
+
+    // 7. Directory collision at file destination under --symlink --force does NOT nest symlink inside directory
+    const targetDirCol = path.join(root, "target-dircol");
+    const collidingDir = path.join(targetDirCol, "rules", "handover.md");
+    fs.mkdirSync(collidingDir, { recursive: true });
+    fs.writeFileSync(path.join(collidingDir, "nested.txt"), "x\n", "utf8");
+    const symForce = runInstaller(script, ["--symlink", "--force", "--target", targetDirCol]);
+    assert.equal(symForce.status, 0, symForce.stderr);
+    assert.equal(fs.lstatSync(collidingDir).isSymbolicLink(), true, "Colliding real directory must be replaced by symlink");
+    assert.equal(fs.existsSync(path.join(collidingDir, "handover.md")), false);
+
+    // 8. Non-directory regular file at plugins/nogravity during --plugin --uninstall
+    const targetFileCol = path.join(root, "target-filecol");
+    fs.mkdirSync(path.join(targetFileCol, "plugins"), { recursive: true });
+    const regPlug = path.join(targetFileCol, "plugins", "nogravity");
+    fs.writeFileSync(regPlug, "not a dir\n", "utf8");
+    fs.writeFileSync(path.join(targetFileCol, ".nogravity-version"), "1.0.0\n", "utf8");
+
+    const fileUninstSkip = runInstaller(script, ["--plugin", "--uninstall", "--target", targetFileCol]);
+    assert.equal(fileUninstSkip.status, 0, fileUninstSkip.stderr);
+    assert.match(fileUninstSkip.stdout, /SKIP\s+plugins\/nogravity \(exists as non-directory/);
+    assert.equal(fs.existsSync(regPlug), true);
+
+    const fileUninstForce = runInstaller(script, ["--plugin", "--uninstall", "--force", "--target", targetFileCol]);
+    assert.equal(fileUninstForce.status, 0, fileUninstForce.stderr);
+    assert.equal(fs.existsSync(regPlug), false);
+    assert.equal(fs.existsSync(path.join(targetFileCol, ".nogravity-version")), false);
+
+    // 9. CDPATH set + unset HOME with --help and --target work cleanly; unset HOME without --target fails
+    const helpNoHome = runInstaller(script, ["--help"], root, { HOME: undefined, CDPATH: `.:${root}` });
+    assert.equal(helpNoHome.status, 0, helpNoHome.stderr);
+
+    const noHomeFail = runInstaller(script, ["--dry-run"], root, { HOME: undefined });
+    assert.notEqual(noHomeFail.status, 0);
+    assert.match(noHomeFail.stderr, /HOME is unset/);
+
+    const cdpathTarget = path.join(root, "cdpath-target");
+    const cdpathOk = runInstaller(path.relative(root, script), ["--plugin", "--target", cdpathTarget], root, {
+      CDPATH: `.:${root}`,
+      HOME: undefined,
+    });
+    assert.equal(cdpathOk.status, 0, cdpathOk.stderr);
+    assert.equal(fs.existsSync(path.join(cdpathTarget, "plugins", "nogravity", "plugin.json")), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("install.sh: --target rejects flag-like, empty, whitespace-only values and unknown flags", { skip: !IS_POSIX }, () => {
   const workDir = makeTempDir("nogravity-inst-badtarget-");
   const script = path.join(REPO_ROOT, "install.sh");
 
@@ -194,24 +314,38 @@ test("install.sh: --target rejects flag-like values such as --dry-run", { skip: 
       ["--uninstall", "--target", "--dry-run"],
       ["--target", "-x"],
       ["--target", ""],
+      ["--target", "   "],
+      ["--target"],
+      ["--unknown-flag"],
     ]) {
       const res = runInstaller(script, badArgs, workDir);
       assert.notEqual(res.status, 0, `Expected non-zero exit for ${badArgs.join(" ")}`);
-      assert.match(res.stderr, /--target requires a directory path/);
     }
-    assert.deepEqual(fs.readdirSync(workDir), [], "Must not create flag-named directories");
+    assert.deepEqual(fs.readdirSync(workDir), [], "Must not create flag-named or whitespace directories");
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 });
 
-test("install.ps1: static regression invariants (7-bit ASCII, LF, dangling-symlink safe, plugin copy/uninstall guards)", () => {
+test("install.sh & install.ps1: static regression invariants (Bash 3.2 empty arrays, 7-bit ASCII, LF, PS guards)", () => {
+  // Bash 3.2 set -u safety: never expand bare "${FILES[@]}" or "${OPT_LOOSE[@]}"
+  const shText = fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8");
+  assert.match(shText, /^unset CDPATH$/m, "install.sh must unset CDPATH");
+  assert.doesNotMatch(shText, /for rel in "\$\{FILES\[@\]\}"/, "install.sh must guard empty FILES expansion for Bash 3.2");
+  assert.doesNotMatch(shText, /for rel in "\$\{OPT_LOOSE\[@\]\}"/, "install.sh must guard empty OPT_LOOSE expansion for Bash 3.2");
+
   const ps1Path = path.join(REPO_ROOT, "install.ps1");
   const raw = fs.readFileSync(ps1Path);
   const text = raw.toString("utf8");
 
   assert.equal(raw.includes(Buffer.from("\r\n")), false, "install.ps1 must use LF endings");
   assert.equal(raw.some((b) => b > 127), false, "install.ps1 must stay pure 7-bit ASCII for PS 5.1");
+
+  // Disables implicit positional binding so mistyped 'install.ps1 uninstall' fails
+  assert.match(text, /\[CmdletBinding\(PositionalBinding=\$false\)\]/);
+
+  // Normalizes relative -Target against PowerShell's Get-Location
+  assert.match(text, /GetUnresolvedProviderPathFromPSPath\(\$Target\)/);
 
   // Rejects flag-like -Target values
   assert.match(text, /\$Target\.StartsWith\("-"\)/);
@@ -222,10 +356,16 @@ test("install.ps1: static regression invariants (7-bit ASCII, LF, dangling-symli
   assert.ok(reparseFn.length > 0);
   assert.doesNotMatch(reparseFn, /Test-Path/, "Test-IsReparsePoint must not short-circuit on Test-Path");
 
-  // Relative symlink target resolution against parent directory
+  // Relative symlink target resolution + empty-array & \??\ prefix guards
   const normFn = text.match(/function Get-LinkTargetNormalized \{[\s\S]*?\n\}/)?.[0] || "";
   assert.match(normFn, /IsPathRooted/);
   assert.match(normFn, /Split-Path -Parent \$Path/);
+  assert.match(normFn, /\$t\.Count -eq 0/);
+  assert.match(normFn, /Strip-WinDevicePrefix/);
+
+  // Bracket-safe directory creation & PS 5.1 reparse-safe recursive deletion
+  assert.match(text, /\[System\.IO\.Directory\]::CreateDirectory/);
+  assert.match(text, /function Remove-DirectoryRecursiveSafe/);
 
   // Copy mode guards against symlinked plugins\nogravity before looping $PluginFiles
   assert.match(text, /Test-IsReparsePoint \$PluginDst[\s\S]*?exists as symlink\/non-directory/);
@@ -260,36 +400,32 @@ function runPsInstaller(scriptPath, args, cwd) {
   };
 }
 
-test("install.ps1: live Windows plugin install, dry-run, optional loose rules, and clean uninstall", { skip: IS_POSIX }, () => {
+test("install.ps1: live Windows plugin install, dry-run, optional loose rules, bracket paths, and clean uninstall", { skip: IS_POSIX }, () => {
   const root = makeTempDir("nogravity-ps1-smoke-");
-  const checkout = path.join(root, "checkout");
-  const targetA = path.join(root, "target-plugin");
+  const checkout = path.join(root, "nogravity-9.9.9");
+  const targetA = path.join(root, "target [1]");
   const targetB = path.join(root, "target-loose");
 
   try {
     stageCheckout(checkout);
     const script = path.join(checkout, "install.ps1");
 
-    // 1. Dry-run plugin install does not create target files
     const dryRes = runPsInstaller(script, ["-Plugin", "-DryRun", "-Target", targetA]);
     assert.equal(dryRes.status, 0, dryRes.stderr);
     assert.match(dryRes.stdout, /DRY-RUN\s+COPY plugins\\nogravity\\plugin\.json/);
     assert.equal(fs.existsSync(path.join(targetA, "plugins", "nogravity")), false);
 
-    // 2. Plugin + optional loose rule install
     const instRes = runPsInstaller(script, ["-Plugin", "-WithGitCommands", "-Target", targetA]);
     assert.equal(instRes.status, 0, instRes.stderr);
     assert.equal(fs.existsSync(path.join(targetA, "plugins", "nogravity", "plugin.json")), true);
     assert.equal(fs.existsSync(path.join(targetA, "plugins", "nogravity", "hooks", "pre-tool.mjs")), true);
     assert.equal(fs.existsSync(path.join(targetA, "rules", "git-commands.md")), true);
-    assert.equal(fs.existsSync(path.join(targetA, ".nogravity-version")), true);
+    assert.equal(fs.readFileSync(path.join(targetA, ".nogravity-version"), "utf8").trim(), "9.9.9");
 
-    // 3. Idempotent re-run reports already up to date
     const rerunRes = runPsInstaller(script, ["-Plugin", "-WithGitCommands", "-Target", targetA]);
     assert.equal(rerunRes.status, 0, rerunRes.stderr);
     assert.match(rerunRes.stdout, /OK\s+plugins\\nogravity\\plugin\.json \(already up to date\)/);
 
-    // 4. Uninstall plugin only keeps optional loose rule and prints reminder
     const partUninst = runPsInstaller(script, ["-Plugin", "-Uninstall", "-Target", targetA]);
     assert.equal(partUninst.status, 0, partUninst.stderr);
     assert.equal(fs.existsSync(path.join(targetA, "plugins", "nogravity")), false);
@@ -297,7 +433,6 @@ test("install.ps1: live Windows plugin install, dry-run, optional loose rules, a
     assert.equal(fs.existsSync(path.join(targetA, ".nogravity-version")), true);
     assert.match(partUninst.stdout, /optional loose rule\(s\) remain/i);
 
-    // 5. Re-install & full uninstall with -WithGitCommands removes everything cleanly
     assert.equal(runPsInstaller(script, ["-Plugin", "-WithGitCommands", "-Target", targetA]).status, 0);
     const fullUninst = runPsInstaller(script, ["-Plugin", "-WithGitCommands", "-Uninstall", "-Target", targetA]);
     assert.equal(fullUninst.status, 0, fullUninst.stderr);
@@ -305,7 +440,6 @@ test("install.ps1: live Windows plugin install, dry-run, optional loose rules, a
     assert.equal(fs.existsSync(path.join(targetA, "rules", "git-commands.md")), false);
     assert.equal(fs.existsSync(path.join(targetA, ".nogravity-version")), false);
 
-    // 6. Loose-file install + uninstall
     const looseInst = runPsInstaller(script, ["-Target", targetB]);
     assert.equal(looseInst.status, 0, looseInst.stderr);
     assert.equal(fs.existsSync(path.join(targetB, "rules", "handover.md")), true);
@@ -319,7 +453,7 @@ test("install.ps1: live Windows plugin install, dry-run, optional loose rules, a
   }
 });
 
-test("install.ps1: live Windows -Target rejects flag-like and empty values", { skip: IS_POSIX }, () => {
+test("install.ps1: live Windows -Target rejects flag-like, empty, and stray positional values", { skip: IS_POSIX }, () => {
   const workDir = makeTempDir("nogravity-ps1-badtarget-");
   const script = path.join(REPO_ROOT, "install.ps1");
 
@@ -328,12 +462,12 @@ test("install.ps1: live Windows -Target rejects flag-like and empty values", { s
       ["-Plugin", "-Target", "--dry-run"],
       ["-Target", "-x"],
       ["-Target", ""],
+      ["uninstall"],
     ]) {
       const res = runPsInstaller(script, badArgs, workDir);
       assert.notEqual(res.status, 0, `Expected non-zero exit for ${badArgs.join(" ")}`);
-      assert.match(`${res.stdout}\n${res.stderr}`, /-Target requires a directory path/i);
     }
-    assert.deepEqual(fs.readdirSync(workDir), [], "Must not create flag-named directories");
+    assert.deepEqual(fs.readdirSync(workDir), [], "Must not create flag-named or positional directories");
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
   }

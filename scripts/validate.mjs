@@ -12,7 +12,8 @@ import { fileURLToPath } from "node:url";
 
 const RULE_BYTE_CAP = 24000;
 const CRLF_BUF = Buffer.from("\r\n");
-export const RELEASE_TAG_RE = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$/;
+export const RELEASE_TAG_RE =
+  /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$/;
 
 export const ALLOWED_PLUGIN_KEYS = new Set([
   "name",
@@ -25,6 +26,15 @@ export const ALLOWED_PLUGIN_KEYS = new Set([
   "homepage",
   "repository",
   "disabled",
+]);
+
+const ALLOWED_HOOK_EVENTS = new Set([
+  "PreToolUse",
+  "PostToolUse",
+  "Stop",
+  "SessionStart",
+  "PreInvocation",
+  "PostInvocation",
 ]);
 
 export const CORE_RULES = ["handover.md", "skills-policy.md", "verification.md"];
@@ -56,24 +66,52 @@ function toPosix(p) {
 
 function isFileAbs(absPath) {
   try {
-    return fs.statSync(absPath).isFile();
+    return fs.lstatSync(absPath).isFile();
   } catch {
     return false;
   }
 }
 
-function listFilesRel(rootDir, subDir, { ext = null, recursive = false } = {}) {
+function hasRepoFile(rootDir, rel) {
+  if (typeof rel !== "string" || !rel.trim()) return false;
+  if (path.isAbsolute(rel) || /^[\\/]/.test(rel) || /^[A-Za-z]:/.test(rel)) return false;
+  const resolved = path.resolve(rootDir, rel);
+  const relBack = path.relative(rootDir, resolved);
+  if (!relBack || relBack.startsWith("..") || path.isAbsolute(relBack)) return false;
+  return isFileAbs(resolved);
+}
+
+function listFilesRel(rootDir, subDir, { ext = null, recursive = false, errors = null } = {}) {
   const start = path.join(rootDir, subDir);
   if (!fs.existsSync(start)) return [];
+  let startStat;
+  try {
+    startStat = fs.lstatSync(start);
+  } catch {
+    return [];
+  }
+  if (startStat.isSymbolicLink()) {
+    if (errors) errors.push(`${subDir}: symlinks are disallowed in repository`);
+    return [];
+  }
+  if (!startStat.isDirectory()) {
+    if (errors) errors.push(`${subDir}: expected a directory`);
+    return [];
+  }
   const results = [];
   function walk(absDir) {
     for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
       const full = path.join(absDir, entry.name);
+      const rel = toPosix(path.relative(rootDir, full));
+      if (entry.isSymbolicLink()) {
+        if (errors) errors.push(`${rel}: symlinks are disallowed in repository`);
+        continue;
+      }
       if (entry.isDirectory()) {
         if (recursive) walk(full);
       } else if (entry.isFile()) {
         if (!ext || entry.name.endsWith(ext)) {
-          results.push(toPosix(path.relative(rootDir, full)));
+          results.push(rel);
         }
       }
     }
@@ -82,30 +120,96 @@ function listFilesRel(rootDir, subDir, { ext = null, recursive = false } = {}) {
   return results.sort();
 }
 
-function listSkillFilesRel(rootDir, subDir) {
+function listSkillFilesRel(rootDir, subDir, errors = null) {
   const base = path.join(rootDir, subDir);
   if (!fs.existsSync(base)) return [];
+  let baseStat;
+  try {
+    baseStat = fs.lstatSync(base);
+  } catch {
+    return [];
+  }
+  if (baseStat.isSymbolicLink()) {
+    if (errors) errors.push(`${subDir}: symlinks are disallowed in repository`);
+    return [];
+  }
+  if (!baseStat.isDirectory()) {
+    if (errors) errors.push(`${subDir}: expected a directory`);
+    return [];
+  }
   const results = [];
   for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+    const entryAbs = path.join(base, entry.name);
+    const entryRel = toPosix(path.relative(rootDir, entryAbs));
+    if (entry.isSymbolicLink()) {
+      if (errors) errors.push(`${entryRel}: symlinks are disallowed in repository`);
+      continue;
+    }
     if (!entry.isDirectory()) continue;
-    const skillPath = path.join(base, entry.name, "SKILL.md");
-    if (isFileAbs(skillPath)) {
-      results.push(toPosix(path.relative(rootDir, skillPath)));
+    const skillPath = path.join(entryAbs, "SKILL.md");
+    try {
+      const st = fs.lstatSync(skillPath);
+      if (st.isSymbolicLink()) {
+        if (errors) errors.push(`${entryRel}/SKILL.md: symlinks are disallowed in repository`);
+      } else if (st.isFile()) {
+        results.push(toPosix(path.relative(rootDir, skillPath)));
+      } else if (errors) {
+        errors.push(`${entryRel}: missing SKILL.md`);
+      }
+    } catch {
+      if (errors) errors.push(`${entryRel}: missing SKILL.md`);
     }
   }
   return results.sort();
 }
 
-function parseQuotedArray(text, regex, normalizeSlashes) {
-  const m = text.match(regex);
-  if (!m) return null;
+function parseQuotedArray(text, startRegex, normalizeSlashes, errors, label) {
+  const flags = startRegex.flags.includes("g") ? startRegex.flags : `${startRegex.flags}g`;
+  const globalRe = new RegExp(startRegex.source, flags);
+  const matches = [...text.matchAll(globalRe)];
+  if (matches.length === 0) return null;
+  if (matches.length > 1) {
+    errors.push(`${label}: duplicate declaration found`);
+  }
+
+  const startIdx = matches[0].index + matches[0][0].length;
+  const tail = text.slice(startIdx);
+  const bodyLines = [];
+  let closed = false;
+
+  for (const rawLine of tail.split("\n")) {
+    const uncommented = rawLine.replace(/#.*$/, "");
+    const closeIdx = uncommented.indexOf(")");
+    if (closeIdx >= 0) {
+      bodyLines.push(uncommented.slice(0, closeIdx));
+      closed = true;
+      break;
+    }
+    bodyLines.push(uncommented);
+  }
+  if (!closed) {
+    errors.push(`${label}: unterminated array declaration`);
+    return null;
+  }
+
   const items = [];
-  for (const rawLine of m[1].split("\n")) {
-    const line = rawLine.replace(/#.*$/, "");
+  for (const line of bodyLines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let remaining = trimmed;
+    const tokenRe = /"([^"]*)"|'([^']*)'/g;
     let q;
-    const re = /"([^"]+)"/g;
-    while ((q = re.exec(line)) !== null) {
-      items.push(normalizeSlashes ? q[1].replace(/\\/g, "/") : q[1]);
+    while ((q = tokenRe.exec(trimmed)) !== null) {
+      const rawVal = q[1] !== undefined ? q[1] : q[2];
+      if (!rawVal) {
+        errors.push(`${label}: contains empty string entry`);
+      } else {
+        items.push(normalizeSlashes ? rawVal.replace(/\\/g, "/") : rawVal);
+      }
+    }
+    remaining = trimmed.replace(tokenRe, "").replace(/,/g, "").trim();
+    if (remaining) {
+      errors.push(`${label}: unexpected unquoted token '${remaining}'`);
     }
   }
   return items;
@@ -137,44 +241,61 @@ function compareManifestList(errors, label, actual, expected) {
 }
 
 function validateHookEntryCommand(errors, context, h, rootDir) {
-  const cmd = isPlainObject(h) && typeof h.command === "string" ? h.command : "";
-  const m = cmd.match(/^node\s+(\S+)/);
+  if (!isPlainObject(h) || h.type !== "command") {
+    errors.push(`${context}: hook entry must have type 'command'`);
+    return;
+  }
+  const cmd = typeof h.command === "string" ? h.command.trim() : "";
+  const m = cmd.match(/^node\s+([^\s;|&`]+)$/);
   if (!m) {
     errors.push(`${context}: expected 'node <script>' command, got '${cmd}'`);
     return;
   }
-  if (!isFileAbs(path.join(rootDir, m[1]))) {
+  if (!hasRepoFile(rootDir, m[1])) {
     errors.push(`${context}: missing script ${m[1]}`);
   }
 }
 
-export function validateRepo({ rootDir, tag = "" } = {}) {
-  const root = path.resolve(
-    rootDir || path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
-  );
+export function validateRepo({ rootDir, tag } = {}) {
   const errors = [];
+  if (rootDir !== undefined && (typeof rootDir !== "string" || !rootDir.trim())) {
+    return {
+      ok: false,
+      errors: ["Invalid --root: directory path must be non-empty"],
+      summary: "Validation failed: invalid root directory.",
+    };
+  }
+  const root = path.resolve(
+    rootDir !== undefined ? rootDir : path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
+  );
   const readBuf = (rel) => fs.readFileSync(path.join(root, rel));
   const readText = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
-  const hasFile = (rel) => isFileAbs(path.join(root, rel));
+  const hasFile = (rel) => hasRepoFile(root, rel);
 
   // 1. LF line endings on all expected/tracked text files
   const workflowFiles = [
-    ...listFilesRel(root, ".github/workflows", { ext: ".yml" }),
-    ...listFilesRel(root, ".github/workflows", { ext: ".yaml" }),
+    ...listFilesRel(root, ".github/workflows", { ext: ".yml", errors }),
+    ...listFilesRel(root, ".github/workflows", { ext: ".yaml", errors }),
   ].sort();
-  const scriptFiles = listFilesRel(root, "scripts", { ext: ".mjs" });
-  const hookFiles = listFilesRel(root, "hooks", { ext: ".mjs" });
-  const testFiles = listFilesRel(root, "tests", { ext: ".mjs" });
-  const pluginRuleFiles = listFilesRel(root, "rules", { ext: ".md" });
-  const pluginSkillFiles = listSkillFilesRel(root, "skills");
-  const configRuleFiles = listFilesRel(root, "config/rules", { ext: ".md" });
-  const configSkillFiles = listSkillFilesRel(root, "config/skills");
+  const scriptFiles = listFilesRel(root, "scripts", { ext: ".mjs", errors });
+  const hookFiles = listFilesRel(root, "hooks", { ext: ".mjs", errors });
+  const testFiles = listFilesRel(root, "tests", { ext: ".mjs", errors });
+  const pluginRuleFiles = listFilesRel(root, "rules", { ext: ".md", errors });
+  const pluginSkillFiles = listSkillFilesRel(root, "skills", errors);
+  const configRuleFiles = listFilesRel(root, "config/rules", { ext: ".md", errors });
+  const configSkillFiles = listSkillFilesRel(root, "config/skills", errors);
 
   if (workflowFiles.length === 0) {
     errors.push("No workflow files found under .github/workflows/*.yml");
   }
   if (scriptFiles.length === 0) {
     errors.push("No script files found under scripts/*.mjs");
+  }
+  if (hookFiles.length === 0) {
+    errors.push("No hook files found under hooks/*.mjs");
+  }
+  if (testFiles.length === 0) {
+    errors.push("No test files found under tests/*.mjs");
   }
 
   const lfPaths = [
@@ -226,13 +347,16 @@ export function validateRepo({ rootDir, tag = "" } = {}) {
       if (typeof plugin.name !== "string" || !plugin.name.trim()) {
         errors.push("plugin.json: missing 'name'");
       }
+      if (typeof plugin.version !== "string" || !RELEASE_TAG_RE.test(`v${plugin.version}`)) {
+        errors.push(`plugin.json: invalid or missing SemVer 'version': '${plugin.version}'`);
+      }
       if (plugin.logo !== undefined) {
         if (typeof plugin.logo !== "string" || !hasFile(plugin.logo)) {
           errors.push(`plugin.json: logo path not found: ${plugin.logo}`);
         }
       }
-      if (tag) {
-        if (!RELEASE_TAG_RE.test(tag)) {
+      if (tag !== undefined) {
+        if (typeof tag !== "string" || !RELEASE_TAG_RE.test(tag)) {
           errors.push(
             `Invalid SemVer tag '${tag}' (expected vMAJOR.MINOR.PATCH[-prerelease]; '+build' metadata is disallowed because GitHub Releases rewrites '+' to '.')`,
           );
@@ -250,7 +374,7 @@ export function validateRepo({ rootDir, tag = "" } = {}) {
     errors.push(`plugin.json: invalid JSON (${exc.message})`);
   }
 
-  // 4. Validate hooks.json and referenced scripts (fail on missing events or malformed commands)
+  // 4. Validate hooks.json and referenced scripts (fail on missing events, unknown events, or malformed commands)
   try {
     const hooks = JSON.parse(readText("hooks.json"));
     if (!isPlainObject(hooks) || Object.keys(hooks).length === 0) {
@@ -261,6 +385,10 @@ export function validateRepo({ rootDir, tag = "" } = {}) {
           errors.push(`hooks.json (${hookName}): must be an object`);
           continue;
         }
+        const unknownEvents = Object.keys(spec).filter((k) => !ALLOWED_HOOK_EVENTS.has(k)).sort();
+        if (unknownEvents.length > 0) {
+          errors.push(`hooks.json (${hookName}): unknown event key(s): ${JSON.stringify(unknownEvents)}`);
+        }
         for (const evt of ["PreToolUse", "PostToolUse"]) {
           const groups = spec[evt];
           if (!Array.isArray(groups) || groups.length === 0) {
@@ -268,7 +396,11 @@ export function validateRepo({ rootDir, tag = "" } = {}) {
             continue;
           }
           for (const group of groups) {
-            if (!isPlainObject(group) || !Array.isArray(group.hooks) || group.hooks.length === 0) {
+            if (!isPlainObject(group) || typeof group.matcher !== "string" || !group.matcher.trim()) {
+              errors.push(`hooks.json (${hookName}.${evt}): each matcher group must have a non-empty 'matcher' string`);
+              continue;
+            }
+            if (!Array.isArray(group.hooks) || group.hooks.length === 0) {
               errors.push(`hooks.json (${hookName}.${evt}): each matcher group must have a non-empty 'hooks' array`);
               continue;
             }
@@ -281,7 +413,7 @@ export function validateRepo({ rootDir, tag = "" } = {}) {
           const required = evt === "Stop";
           if (!required && spec[evt] === undefined) continue;
           const entries = spec[evt];
-          if (!Array.isArray(entries) || (required && entries.length === 0)) {
+          if (!Array.isArray(entries) || entries.length === 0) {
             errors.push(`hooks.json (${hookName}): missing non-empty '${evt}' hook definition`);
             continue;
           }
@@ -314,7 +446,7 @@ export function validateRepo({ rootDir, tag = "" } = {}) {
     }
     const fm = m[1];
     for (const key of ["trigger", "description"]) {
-      if (!new RegExp(`^${key}:\\s*\\S+`, "m").test(fm)) {
+      if (!new RegExp(`^${key}:[ \\t]*(?!$|#|""[ \\t]*$|''[ \\t]*$)\\S+`, "m").test(fm)) {
         errors.push(`${rel}: frontmatter missing '${key}'`);
       }
     }
@@ -333,13 +465,16 @@ export function validateRepo({ rootDir, tag = "" } = {}) {
     }
     const fm = m[1];
     for (const key of ["name", "description"]) {
-      if (!new RegExp(`^${key}:\\s*\\S+`, "m").test(fm)) {
+      if (!new RegExp(`^${key}:[ \\t]*(?!$|#|""[ \\t]*$|''[ \\t]*$)\\S+`, "m").test(fm)) {
         errors.push(`${rel}: frontmatter missing '${key}'`);
       }
     }
-    const nameMatch = fm.match(/^name:\s*(\S+)/m);
+    const nameLineMatch = fm.match(/^name:[ \t]*(.*)$/m);
+    const nameMatch = fm.match(/^name:[ \t]*(\S+)[ \t]*$/m);
     const dirName = path.posix.basename(path.posix.dirname(rel));
-    if (nameMatch && nameMatch[1] !== dirName) {
+    if (nameLineMatch && nameLineMatch[1].trim() && !nameMatch) {
+      errors.push(`${rel}: frontmatter name '${nameLineMatch[1].trim()}' contains unexpected extra tokens`);
+    } else if (nameMatch && nameMatch[1] !== dirName) {
       errors.push(`${rel}: frontmatter name '${nameMatch[1]}' != directory '${dirName}'`);
     }
   }
@@ -351,10 +486,12 @@ export function validateRepo({ rootDir, tag = "" } = {}) {
     errors.push(`rules/: expected core rules ${JSON.stringify(expectedCoreRules)}, got ${JSON.stringify(actualPluginRules)}`);
   }
   for (const name of CORE_RULES) {
-    if (hasFile(`rules/${name}`) && hasFile(`config/rules/${name}`)) {
-      if (Buffer.compare(readBuf(`rules/${name}`), readBuf(`config/rules/${name}`)) !== 0) {
-        errors.push(`rules/${name} drifted from config/rules/${name}`);
-      }
+    const pA = `rules/${name}`;
+    const pB = `config/rules/${name}`;
+    if (!hasFile(pB)) {
+      errors.push(`Missing required core rule in config/: ${pB}`);
+    } else if (hasFile(pA) && Buffer.compare(readBuf(pA), readBuf(pB)) !== 0) {
+      errors.push(`${pA} drifted from ${pB}`);
     }
   }
 
@@ -368,10 +505,10 @@ export function validateRepo({ rootDir, tag = "" } = {}) {
   for (const name of CORE_SKILLS) {
     const pA = `skills/${name}/SKILL.md`;
     const pB = `config/skills/${name}/SKILL.md`;
-    if (hasFile(pA) && hasFile(pB)) {
-      if (Buffer.compare(readBuf(pA), readBuf(pB)) !== 0) {
-        errors.push(`${pA} drifted from ${pB}`);
-      }
+    if (!hasFile(pB)) {
+      errors.push(`Missing required core skill in config/: ${pB}`);
+    } else if (hasFile(pA) && Buffer.compare(readBuf(pA), readBuf(pB)) !== 0) {
+      errors.push(`${pA} drifted from ${pB}`);
     }
   }
 
@@ -379,7 +516,7 @@ export function validateRepo({ rootDir, tag = "" } = {}) {
   const expectedPluginManifest = [
     "plugin.json",
     "hooks.json",
-    ...listFilesRel(root, "assets", { recursive: true }),
+    ...listFilesRel(root, "assets", { recursive: true, errors }),
     ...pluginRuleFiles,
     ...pluginSkillFiles,
     ...hookFiles,
@@ -391,15 +528,15 @@ export function validateRepo({ rootDir, tag = "" } = {}) {
 
   if (hasFile("install.sh")) {
     const shText = readText("install.sh");
-    const shPlugin = parseQuotedArray(shText, /^\s*PLUGIN_FILES=\(([\s\S]*?)\)/m, false);
-    const shLoose = parseQuotedArray(shText, /^\s*ALL_LOOSE_FILES=\(([\s\S]*?)\)/m, false);
+    const shPlugin = parseQuotedArray(shText, /^[ \t]*PLUGIN_FILES=\(/gm, false, errors, "install.sh PLUGIN_FILES");
+    const shLoose = parseQuotedArray(shText, /^[ \t]*ALL_LOOSE_FILES=\(/gm, false, errors, "install.sh ALL_LOOSE_FILES");
     compareManifestList(errors, "install.sh PLUGIN_FILES", shPlugin, expectedPluginManifest);
     compareManifestList(errors, "install.sh ALL_LOOSE_FILES", shLoose, expectedLooseManifest);
   }
   if (hasFile("install.ps1")) {
     const ps1Text = readText("install.ps1");
-    const ps1Plugin = parseQuotedArray(ps1Text, /^\s*\$PluginFiles\s*=\s*@\(([\s\S]*?)\)/m, true);
-    const ps1Loose = parseQuotedArray(ps1Text, /^\s*\$AllLooseFiles\s*=\s*@\(([\s\S]*?)\)/m, true);
+    const ps1Plugin = parseQuotedArray(ps1Text, /^[ \t]*\$PluginFiles[ \t]*=[ \t]*@\(/gm, true, errors, "install.ps1 $PluginFiles");
+    const ps1Loose = parseQuotedArray(ps1Text, /^[ \t]*\$AllLooseFiles[ \t]*=[ \t]*@\(/gm, true, errors, "install.ps1 $AllLooseFiles");
     compareManifestList(errors, "install.ps1 $PluginFiles", ps1Plugin, expectedPluginManifest);
     compareManifestList(errors, "install.ps1 $AllLooseFiles", ps1Loose, expectedLooseManifest);
   }
@@ -423,9 +560,17 @@ export function validateRepo({ rootDir, tag = "" } = {}) {
               errors.push(`${adapterPath} (${evt}): each group must have a non-empty 'hooks' array`);
               continue;
             }
+            if (evt !== "Stop" && (typeof group.matcher !== "string" || !group.matcher.trim())) {
+              errors.push(`${adapterPath} (${evt}): each matcher group must have a non-empty 'matcher' string`);
+              continue;
+            }
             for (const h of group.hooks) {
-              const cmd = isPlainObject(h) && typeof h.command === "string" ? h.command : "";
-              const m = cmd.match(/^node\s+<NOGRAVITY_DIR>\/(\S+)/);
+              if (!isPlainObject(h) || h.type !== "command") {
+                errors.push(`${adapterPath} (${evt}): hook entry must have type 'command'`);
+                continue;
+              }
+              const cmd = typeof h.command === "string" ? h.command.trim() : "";
+              const m = cmd.match(/^node\s+<NOGRAVITY_DIR>\/([^\s;|&`]+)$/);
               if (!m) {
                 errors.push(`${adapterPath} (${evt}): expected 'node <NOGRAVITY_DIR>/...' command, got '${cmd}'`);
               } else if (!hasFile(m[1])) {
@@ -511,15 +656,26 @@ function sameRealPath(a, b) {
 }
 
 function parseArgs(argv) {
-  let rootDir = "";
-  let tag = process.env.IS_TAG_PUSH === "true" ? process.env.TAG || "" : "";
+  let rootDir;
+  let tag;
+  if (process.env.IS_TAG_PUSH === "true") {
+    const envTag = (process.env.TAG || "").trim();
+    if (!envTag) {
+      throw new Error("IS_TAG_PUSH=true requires a non-empty TAG environment variable");
+    }
+    tag = envTag;
+  }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--root") {
-      if (i + 1 >= argv.length) throw new Error("--root requires a directory path");
+      if (i + 1 >= argv.length || !argv[i + 1].trim() || argv[i + 1].startsWith("-")) {
+        throw new Error("--root requires a non-empty directory path");
+      }
       rootDir = argv[++i];
     } else if (arg === "--tag") {
-      if (i + 1 >= argv.length) throw new Error("--tag requires a value");
+      if (i + 1 >= argv.length || !argv[i + 1].trim() || argv[i + 1].startsWith("-")) {
+        throw new Error("--tag requires a non-empty value");
+      }
       tag = argv[++i];
     } else if (arg === "-h" || arg === "--help") {
       console.log("Usage: node scripts/validate.mjs [--root DIR] [--tag vX.Y.Z]");

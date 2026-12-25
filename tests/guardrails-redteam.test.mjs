@@ -976,3 +976,221 @@ test("red-team L4: pre-tool shared wall-clock budget stays under 5s hooks.json c
     fs.rmSync(artDir, { recursive: true, force: true });
   }
 });
+
+test("red-team L5: subshell/noclobber redirects, empty-quote shifts, parser evasions, path normalization, and ReDoS bound", () => {
+  const fakeGh = "ghp_" + "Z".repeat(36);
+
+  // 1. Subshell & noclobber redirects carrying secrets or hitting protected paths
+  for (const cmd of [
+    `bash -c 'echo ${fakeGh} > HANDOVER.md'`,
+    `sh -c 'echo ${fakeGh} >> .agents/rules/local.md'`,
+    `eval 'echo ${fakeGh} > HANDOVER.md'`,
+    `echo ${fakeGh} >| HANDOVER.md`,
+    `echo ${fakeGh} >&HANDOVER.md`,
+  ]) {
+    assert.ok(detectShellSecretLeak(cmd, ROOT), `Expected secret leak deny for: ${cmd}`);
+  }
+
+  for (const cmd of [
+    `sh -c 'echo "{}" > ~/.gemini/config/config.json'`,
+    `echo "{}" >&~/.gemini/config/config.json`,
+    `echo "{}" >| ~/.gemini/config/config.json`,
+  ]) {
+    const res = runHook("hooks/pre-tool.mjs", {
+      conversationId: "redteam-l5-prot",
+      cwd: ROOT,
+      toolCall: { name: "run_command", args: { CommandLine: cmd } },
+    });
+    assert.equal(res.decision, "deny", `Expected deny for protected shell redirect: ${cmd}`);
+  }
+
+  // 2. Path normalization & dangling-symlink protected path & memory checks
+  assert.equal(detectProtectedPathWrite("~/.gemini/config/./config.json", ROOT)?.decision, "deny");
+  assert.equal(detectProtectedPathWrite(".gemini/config/config.json", ROOT)?.decision, "deny");
+
+  const tmpDir = makeTempDir("nogravity-l5-links-");
+  try {
+    if (process.platform !== "win32") {
+      // Dangling symlink pointing to non-existent HANDOVER.md must still trigger secret deny
+      const danglingHandover = path.join(tmpDir, "out.txt");
+      fs.symlinkSync(path.join(tmpDir, "HANDOVER.md"), danglingHandover);
+      const resDangling = runHook("hooks/pre-tool.mjs", {
+        conversationId: "redteam-l5-dangling",
+        cwd: tmpDir,
+        toolCall: { name: "write_file", args: { Path: danglingHandover, Content: `token = ${fakeGh}\n` } },
+      });
+      assert.equal(resDangling.decision, "deny");
+
+      // Symlink under .git/hooks pointing to ~/.gemini/config/config.json must prioritize deny over ask
+      fs.mkdirSync(path.join(tmpDir, ".git", "hooks"), { recursive: true });
+      const hookLink = path.join(tmpDir, ".git", "hooks", "link");
+      fs.symlinkSync(path.join(os.homedir(), ".gemini", "config", "config.json"), hookLink);
+      assert.equal(detectProtectedPathWrite(hookLink, tmpDir)?.decision, "deny");
+
+      // Protected path ask end-to-end (write_file + shell redirect)
+      const askWrite = runHook("hooks/pre-tool.mjs", {
+        conversationId: "redteam-l5-ask",
+        cwd: tmpDir,
+        toolCall: { name: "write_file", args: { Path: path.join(tmpDir, ".git", "hooks", "pre-commit"), Content: "#!/bin/sh\n" } },
+      });
+      assert.equal(askWrite.decision, "ask");
+
+      const askShell = runHook("hooks/pre-tool.mjs", {
+        conversationId: "redteam-l5-ask-sh",
+        cwd: tmpDir,
+        toolCall: { name: "run_command", args: { CommandLine: "echo x > .git/hooks/pre-commit" } },
+      });
+      assert.equal(askShell.decision, "ask");
+
+      // Symlinked PATH dir pointing into workspace must NOT execute workspace-planted binary
+      const plantedBin = path.join(tmpDir, "bin");
+      fs.mkdirSync(plantedBin, { recursive: true });
+      writeExecutableMock(plantedBin, "dcg", "process.exit(0);");
+      const externalLink = path.join(os.tmpdir(), `nogravity-pathlink-${process.pid}-${Date.now()}`);
+      fs.symlinkSync(plantedBin, externalLink);
+      const origPath = process.env.PATH;
+      try {
+        process.env.PATH = externalLink;
+        assert.equal(resolveSafePathBinary("dcg", tmpDir), null);
+      } finally {
+        process.env.PATH = origPath;
+        fs.rmSync(externalLink, { force: true });
+      }
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 3. Empty-quote token shift, backslash/wrapper/case-pattern/dot-path/global-flag evasions
+  for (const evasive of [
+    `git -c "" reset --hard`,
+    `sudo -p "" rm -rf /`,
+    `env -u "" rm -rf /`,
+    `env -S "git reset --hard"`,
+    `strace -o /tmp/trace.log git reset --hard`,
+    `watch -n 1 "rm -rf /"`,
+    `\\g\\i\\t reset --hard`,
+    `/usr/bin/g\\it reset --hard`,
+    `rm -rf /.`,
+    `rm -rf /./*`,
+    `rm -rf /etc/.`,
+    `rm -rf ././`,
+    `echo "$(case x in a) rm -rf / ;; esac)"`,
+    `Remove-Item -Recurse -Force /etc`,
+    `kubectl -n prod delete namespace app`,
+    `aws --profile prod s3 rm s3://bucket --recursive`,
+    `docker --context prod system prune -a`,
+    `gcloud --project prod projects delete my-proj`,
+    `git branch -df main`,
+    `git branch --delete --force main`,
+  ]) {
+    assert.ok(detectDestructiveCommand(evasive), `Expected destructive catch for: ${evasive}`);
+  }
+
+  // 4. ReDoS linear-time bound on SENSITIVE_KEY_ASSIGN_RE replacement
+  const t0 = performance.now();
+  const redosRes = detectSecret("SECRET-".repeat(2000));
+  const elapsed = performance.now() - t0;
+  assert.equal(redosRes, null);
+  assert.ok(elapsed < 100, `detectSecret took ${Math.round(elapsed)}ms on 2000-repeat input (expected < 100ms)`);
+});
+
+test("red-team L5: skills-policy subdirectory/attached-flag/pathspec guards and external gitleaks shell redirect", () => {
+  const repoDir = makeTempDir("nogravity-l5-skills-");
+  const artDir = makeTempDir("nogravity-l5-art-");
+  const binDir = makeTempDir("nogravity-l5-bin-");
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: repoDir });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repoDir });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: repoDir });
+    fs.mkdirSync(path.join(repoDir, "src"), { recursive: true });
+    fs.mkdirSync(path.join(repoDir, ".agents", "skills", "ops"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, "src", "app.js"), "export const x = 1;\n", "utf8");
+    execFileSync("git", ["add", "src/app.js"], { cwd: repoDir });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+    // Create an untracked skill
+    fs.writeFileSync(path.join(repoDir, ".agents", "skills", "ops", "SKILL.md"), "# ops\n", "utf8");
+
+    // 1. Subdirectory cwd with broad add & pathspec evasions must ask
+    for (const [cwd, cmd] of [
+      [path.join(repoDir, "src"), "git add -A"],
+      [repoDir, "git -C src add -A"],
+      [repoDir, "git add .agents//skills"],
+      [repoDir, `git add ${path.join(repoDir, ".agents", "skills")}`],
+      [repoDir, "git add ':(top)'"],
+      [repoDir, "git commit -m \"\" .agents/skills/ops/SKILL.md"],
+      [repoDir, "git commit -minit -a"],
+      [repoDir, "git commit -m \"\" -a"],
+      [repoDir, `git --work-tree=${repoDir} add -A`],
+      [repoDir, `git --work-tree ${repoDir} commit -a -m msg`],
+    ]) {
+      const res = runHook("hooks/pre-tool.mjs", {
+        conversationId: "l5-skills-ask",
+        cwd,
+        artifactDirectoryPath: artDir,
+        toolCall: { name: "run_command", args: { CommandLine: cmd } },
+      });
+      assert.equal(res.decision, "ask", `Expected skills guard ask for '${cmd}' in ${cwd}`);
+    }
+
+    // 2. Benign attached -mupdate must NOT falsely trigger isCommitAll (skills are untracked, not staged)
+    const benign = runHook("hooks/pre-tool.mjs", {
+      conversationId: "l5-skills-benign",
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      toolCall: { name: "run_command", args: { CommandLine: "git commit -mupdate" } },
+    });
+    assert.equal(benign.decision, "allow");
+
+    // 3. Staged skill detected even from subdirectory cwd
+    execFileSync("git", ["add", ".agents/skills/ops/SKILL.md"], { cwd: repoDir });
+    const subCommit = runHook("hooks/pre-tool.mjs", {
+      conversationId: "l5-skills-subcommit",
+      cwd: path.join(repoDir, "src"),
+      artifactDirectoryPath: artDir,
+      toolCall: { name: "run_command", args: { CommandLine: "git commit -m 'msg'" } },
+    });
+    assert.equal(subCommit.decision, "ask");
+
+    // 4. External gitleaks catches custom vendor secret on shell redirect to HANDOVER.md
+    writeExecutableMock(binDir, "gitleaks", "process.stderr.write('finding: vendor-secret'); process.exit(1);");
+    const glShell = runHook(
+      "hooks/pre-tool.mjs",
+      {
+        conversationId: "l5-gitleaks-shell",
+        cwd: repoDir,
+        artifactDirectoryPath: artDir,
+        toolCall: { name: "run_command", args: { CommandLine: "echo CUSTOM_VENDOR_TOKEN >> HANDOVER.md" } },
+      },
+      {
+        PATH: `${binDir}${path.delimiter}${process.env.PATH || ""}`,
+        NOGRAVITY_EXTERNAL_GUARDS: "1",
+      }
+    );
+    assert.equal(glShell.decision, "deny");
+    assert.match(glShell.reason, /gitleaks/i);
+
+    // 5. External dcg exit 2 redacts embedded raw secret from stderr
+    const rawSecret = "ghp_" + "Q".repeat(36);
+    writeExecutableMock(binDir, "dcg", `process.stderr.write('blocked with ${rawSecret}'); process.exit(2);`);
+    const dcgRes = runHook(
+      "hooks/pre-tool.mjs",
+      {
+        conversationId: "l5-dcg-redact",
+        cwd: repoDir,
+        artifactDirectoryPath: artDir,
+        toolCall: { name: "run_command", args: { CommandLine: "custom-tool --nuke" } },
+      },
+      {
+        PATH: `${binDir}${path.delimiter}${process.env.PATH || ""}`,
+        NOGRAVITY_EXTERNAL_GUARDS: "1",
+      }
+    );
+    assert.equal(dcgRes.decision, "ask");
+    assert.equal(dcgRes.reason.includes(rawSecret), false, "dcg error output must never echo raw secrets");
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(artDir, { recursive: true, force: true });
+    fs.rmSync(binDir, { recursive: true, force: true });
+  }
+});

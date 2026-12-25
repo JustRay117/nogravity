@@ -7,7 +7,7 @@ Installs nogravity into %USERPROFILE%\.gemini\config without overwriting
 existing files by default. Supports both native Antigravity plugin mode
 (-Plugin) and classic loose-file install (default, 1.x compatible).
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding=$false)]
 param(
   [switch]$Plugin,
   [switch]$WithGraphify,
@@ -52,15 +52,17 @@ if ($Help) {
 }
 
 if ([string]::IsNullOrWhiteSpace($Target) -or $Target.StartsWith("-")) {
-  throw "Error: -Target requires a directory path (cannot start with '-')"
+  throw "Error: -Target requires a directory path (cannot be empty or start with '-')"
 }
+
+# Resolve relative -Target against PowerShell's session location (Get-Location),
+# not [Environment]::CurrentDirectory, so cmdlets and .NET file APIs agree.
+$Target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Target).TrimEnd("\", "/")
 
 if ($All) {
   $WithGraphify = $true
   $WithGitCommands = $true
 }
-
-$ScriptDir = [System.IO.Path]::GetFullPath((Split-Path -Parent $MyInvocation.MyCommand.Path)).TrimEnd("\", "/")
 
 function Get-ItemIfExists {
   param([string]$Path)
@@ -71,6 +73,57 @@ function Get-ItemIfExists {
 function Test-EntryExists {
   param([string]$Path)
   return ($null -ne (Get-ItemIfExists $Path))
+}
+
+function Strip-WinDevicePrefix {
+  param([string]$Path)
+  if ($Path.StartsWith("\??\")) { return $Path.Substring(4) }
+  if ($Path.StartsWith("\\?\")) { return $Path.Substring(4) }
+  return $Path
+}
+
+function Get-LinkTargetNormalized {
+  param([string]$Path)
+  $item = Get-ItemIfExists $Path
+  if ($null -eq $item) { return "" }
+  $t = $item.Target
+  if ($t -is [array]) {
+    if ($t.Count -eq 0) { return "" }
+    $t = $t[0]
+  }
+  if ([string]::IsNullOrEmpty($t)) { return "" }
+  $t = Strip-WinDevicePrefix $t
+  if (-not [System.IO.Path]::IsPathRooted($t)) {
+    $parentDir = Split-Path -Parent $Path
+    if ([string]::IsNullOrEmpty($parentDir)) { $parentDir = (Get-Location).ProviderPath }
+    $t = Join-Path $parentDir $t
+  }
+  return [System.IO.Path]::GetFullPath($t).TrimEnd("\", "/")
+}
+
+function Resolve-PhysicalDir {
+  param([string]$DirPath)
+  $cur = [System.IO.Path]::GetFullPath($DirPath).TrimEnd("\", "/")
+  for ($depth = 0; $depth -lt 8; $depth++) {
+    $item = Get-ItemIfExists $cur
+    if (($null -ne $item) -and (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)) {
+      $next = Get-LinkTargetNormalized $cur
+      if ([string]::IsNullOrEmpty($next) -or ($next -ieq $cur)) { break }
+      $cur = $next
+      continue
+    }
+    break
+  }
+  return $cur
+}
+
+$ScriptDir = Resolve-PhysicalDir (Split-Path -Parent $MyInvocation.MyCommand.Path)
+
+function Ensure-DirectorySafe {
+  param([string]$DirPath)
+  if (-not [string]::IsNullOrWhiteSpace($DirPath)) {
+    [void][System.IO.Directory]::CreateDirectory($DirPath)
+  }
 }
 
 function Get-FileSha256Hex {
@@ -108,26 +161,32 @@ function Test-IsDirectoryEntry {
   return (($Item.Attributes -band [System.IO.FileAttributes]::Directory) -ne 0)
 }
 
-function Get-LinkTargetNormalized {
-  param([string]$Path)
-  $item = Get-ItemIfExists $Path
-  if ($null -eq $item) { return "" }
-  $t = $item.Target
-  if ($t -is [array]) { $t = $t[0] }
-  if ([string]::IsNullOrEmpty($t)) { return "" }
-  if (-not [System.IO.Path]::IsPathRooted($t)) {
-    $parentDir = Split-Path -Parent $Path
-    if ([string]::IsNullOrEmpty($parentDir)) { $parentDir = (Get-Location).ProviderPath }
-    $t = Join-Path $parentDir $t
-  }
-  return [System.IO.Path]::GetFullPath($t).TrimEnd("\", "/")
-}
-
 function Remove-DirectorySymlinkSafe {
   param([string]$DirPath)
   # On Windows PowerShell 5.1, Delete() removes only the symlink/junction itself
   # without recursing into the target directory.
   [System.IO.Directory]::Delete($DirPath)
+}
+
+function Remove-DirectoryRecursiveSafe {
+  param([string]$DirPath)
+  # Unlink any nested reparse points before recursing so PS 5.1 never deletes target contents.
+  $children = @(Get-ChildItem -LiteralPath $DirPath -Force -ErrorAction SilentlyContinue)
+  foreach ($child in $children) {
+    $cPath = $child.FullName
+    $cReparse = (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+    $cDir = (($child.Attributes -band [System.IO.FileAttributes]::Directory) -ne 0)
+    if ($cReparse -and $cDir) {
+      Remove-DirectorySymlinkSafe $cPath
+    } elseif ($cReparse) {
+      [System.IO.File]::Delete($cPath)
+    } elseif ($cDir) {
+      Remove-DirectoryRecursiveSafe $cPath
+    } else {
+      Remove-Item -LiteralPath $cPath -Force
+    }
+  }
+  [System.IO.Directory]::Delete($DirPath, $false)
 }
 
 function Remove-EntrySafe {
@@ -140,6 +199,8 @@ function Remove-EntrySafe {
     Remove-DirectorySymlinkSafe $Path
   } elseif ($isReparse) {
     [System.IO.File]::Delete($Path)
+  } elseif ($isDir) {
+    Remove-DirectoryRecursiveSafe $Path
   } else {
     Remove-Item -LiteralPath $Path -Force
   }
@@ -185,6 +246,40 @@ $AllLooseFiles = @(
   "skills\review-now\SKILL.md"
 )
 
+$CoreLooseFiles = @(
+  "rules\handover.md",
+  "rules\skills-policy.md",
+  "rules\verification.md",
+  "skills\init-agent-setup\SKILL.md",
+  "skills\graduate-gotchas\SKILL.md",
+  "skills\no-comments\SKILL.md",
+  "skills\review-now\SKILL.md"
+)
+
+function Test-PluginDirHasExtraEntries {
+  param([string]$BaseDir)
+  $item = Get-ItemIfExists $BaseDir
+  if (($null -eq $item) -or (-not (Test-IsDirectoryEntry $item)) -or (Test-IsReparsePoint $BaseDir)) {
+    return $false
+  }
+  $knownDirs = @("assets", "rules", "skills", "hooks", "skills\init-agent-setup", "skills\graduate-gotchas", "skills\no-comments", "skills\review-now")
+  $prefix = $BaseDir.TrimEnd("\", "/") + "\"
+  $entries = @(Get-ChildItem -LiteralPath $BaseDir -Recurse -Force -ErrorAction SilentlyContinue)
+  foreach ($e in $entries) {
+    $rel = $e.FullName
+    if ($rel.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+      $rel = $rel.Substring($prefix.Length)
+    }
+    $isDir = (($e.Attributes -band [System.IO.FileAttributes]::Directory) -ne 0) -and (($e.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0)
+    if ($isDir) {
+      if ($knownDirs -notcontains $rel) { return $true }
+    } else {
+      if ($PluginFiles -notcontains $rel) { return $true }
+    }
+  }
+  return $false
+}
+
 function Test-HasRemainingNogravityFiles {
   if (Test-EntryExists (Join-Path $Target "plugins\nogravity")) { return $true }
   foreach ($rel in $AllLooseFiles) {
@@ -199,7 +294,8 @@ if ($Plugin -and $Uninstall) {
   $skipped = 0
   $absent = 0
 
-  if (-not (Test-EntryExists $PluginDst)) {
+  $pluginItem = Get-ItemIfExists $PluginDst
+  if ($null -eq $pluginItem) {
     $absent = 1
   } elseif (Test-IsReparsePoint $PluginDst) {
     $normSrc = [System.IO.Path]::GetFullPath($ScriptDir).TrimEnd("\", "/")
@@ -214,6 +310,19 @@ if ($Plugin -and $Uninstall) {
       $removed = 1
     } else {
       Write-Host "SKIP     plugins\nogravity (symlink points elsewhere; use -Force to remove)"
+      $skipped = 1
+    }
+  } elseif (-not (Test-IsDirectoryEntry $pluginItem)) {
+    if ($Force) {
+      if ($DryRun) {
+        Write-Host "DRY-RUN  REMOVE $PluginDst"
+      } else {
+        Remove-EntrySafe $PluginDst
+        Write-Host "REMOVE   $PluginDst"
+      }
+      $removed = 1
+    } else {
+      Write-Host "SKIP     plugins\nogravity (exists as non-directory; use -Force to remove)"
       $skipped = 1
     }
   } else {
@@ -293,7 +402,7 @@ if ($Plugin -and $Uninstall) {
         if (($rel -eq "rules\git-commands.md") -and $WithGitCommands) { continue }
         if (Test-EntryExists (Join-Path $Target $rel)) { $otherLoose = $true; break }
       }
-      if (-not $otherLoose) {
+      if ((-not $otherLoose) -and (-not (Test-PluginDirHasExtraEntries $PluginDst))) {
         Write-Host "DRY-RUN  REMOVE $verFile"
       }
     } elseif (-not (Test-HasRemainingNogravityFiles)) {
@@ -324,8 +433,18 @@ if ($Uninstall) {
   $removed = 0
   $skipped = 0
   $absent = 0
+  $pluginPresent = Test-EntryExists (Join-Path $Target "plugins\nogravity")
 
-  foreach ($rel in $AllLooseFiles) {
+  $uninstallLoose = @()
+  if ($pluginPresent) {
+    $uninstallLoose += $CoreLooseFiles
+    if ($WithGraphify) { $uninstallLoose += "rules\graphify.md" }
+    if ($WithGitCommands) { $uninstallLoose += "rules\git-commands.md" }
+  } else {
+    $uninstallLoose += $AllLooseFiles
+  }
+
+  foreach ($rel in $uninstallLoose) {
     $src = Join-Path (Join-Path $ScriptDir "config") $rel
     $dst = Join-Path $Target $rel
 
@@ -366,7 +485,7 @@ if ($Uninstall) {
   $verFile = Join-Path $Target ".nogravity-version"
   if (($skipped -eq 0) -and (Test-Path -LiteralPath $verFile -PathType Leaf)) {
     if ($DryRun) {
-      if (-not (Test-EntryExists (Join-Path $Target "plugins\nogravity"))) {
+      if (-not $pluginPresent) {
         Write-Host "DRY-RUN  REMOVE $verFile"
       }
     } elseif (-not (Test-HasRemainingNogravityFiles)) {
@@ -381,20 +500,20 @@ if ($Uninstall) {
   if ($skipped -gt 0) {
     Write-Host "Review skipped files before re-running with -Force."
   }
+  if ($pluginPresent) {
+    $keptOpt = @()
+    if ((-not $WithGraphify) -and (Test-EntryExists (Join-Path $Target "rules\graphify.md"))) { $keptOpt += "rules\graphify.md" }
+    if ((-not $WithGitCommands) -and (Test-EntryExists (Join-Path $Target "rules\git-commands.md"))) { $keptOpt += "rules\git-commands.md" }
+    if ($keptOpt.Count -gt 0) {
+      Write-Host ("Note: preserved optional loose rule(s) alongside active plugin (" + ($keptOpt -join ", ") + "). Pass -WithGraphify / -WithGitCommands / -All to remove them too.")
+    }
+  }
   exit 0
 }
 
 $Files = @()
 if (-not $Plugin) {
-  $Files += @(
-    "rules\handover.md",
-    "rules\skills-policy.md",
-    "rules\verification.md",
-    "skills\init-agent-setup\SKILL.md",
-    "skills\graduate-gotchas\SKILL.md",
-    "skills\no-comments\SKILL.md",
-    "skills\review-now\SKILL.md"
-  )
+  $Files += $CoreLooseFiles
 }
 if ($WithGraphify) { $Files += "rules\graphify.md" }
 if ($WithGitCommands) { $Files += "rules\git-commands.md" }
@@ -443,9 +562,7 @@ function Install-SingleFile {
   }
 
   $parent = Split-Path -Parent $DstPath
-  if (-not (Test-Path -LiteralPath $parent)) {
-    New-Item -ItemType Directory -Path $parent -Force | Out-Null
-  }
+  Ensure-DirectorySafe $parent
   if ($exists) {
     Remove-EntrySafe $DstPath
   }
@@ -476,15 +593,9 @@ if ($Plugin) {
         if ($DryRun) {
           Write-Host "DRY-RUN  REPLACE plugins\nogravity -> $PluginDst"
         } else {
-          if (Test-IsReparsePoint $PluginDst) {
-            Remove-EntrySafe $PluginDst
-          } else {
-            Remove-Item -LiteralPath $PluginDst -Recurse -Force
-          }
+          Remove-EntrySafe $PluginDst
           $parent = Split-Path -Parent $PluginDst
-          if (-not (Test-Path -LiteralPath $parent)) {
-            New-Item -ItemType Directory -Path $parent -Force | Out-Null
-          }
+          Ensure-DirectorySafe $parent
           try {
             New-Item -ItemType SymbolicLink -Path $PluginDst -Target $ScriptDir -Force | Out-Null
           } catch {
@@ -499,9 +610,7 @@ if ($Plugin) {
         Write-Host "DRY-RUN  LINK plugins\nogravity -> $PluginDst"
       } else {
         $parent = Split-Path -Parent $PluginDst
-        if (-not (Test-Path -LiteralPath $parent)) {
-          New-Item -ItemType Directory -Path $parent -Force | Out-Null
-        }
+        Ensure-DirectorySafe $parent
         try {
           New-Item -ItemType SymbolicLink -Path $PluginDst -Target $ScriptDir -Force | Out-Null
         } catch {
@@ -577,10 +686,8 @@ if ($Version -eq "unknown") {
   }
 }
 
-if (-not $DryRun) {
-  if (-not (Test-Path -LiteralPath $Target)) {
-    New-Item -ItemType Directory -Path $Target -Force | Out-Null
-  }
+if ((-not $DryRun) -and ((($installed + $overwritten) -gt 0) -or (($skipped -eq 0) -and ($unchanged -gt 0)))) {
+  Ensure-DirectorySafe $Target
   $verFile = Join-Path $Target ".nogravity-version"
   [System.IO.File]::WriteAllText($verFile, "$Version`n", (New-Object System.Text.UTF8Encoding($false)))
 }
@@ -597,13 +704,13 @@ if ($skipped -gt 0) {
 }
 if ($Plugin) {
   $hasDup = $false
-  foreach ($loose in @("rules\handover.md", "rules\skills-policy.md", "rules\verification.md", "skills\init-agent-setup\SKILL.md", "skills\graduate-gotchas\SKILL.md", "skills\no-comments\SKILL.md", "skills\review-now\SKILL.md")) {
+  foreach ($loose in $CoreLooseFiles) {
     if (Test-EntryExists (Join-Path $Target $loose)) {
       $hasDup = $true
       break
     }
   }
   if ($hasDup) {
-    Write-Host "Note: loose core files also exist under $Target. Run '.\install.ps1 -Uninstall' to avoid loading core rules twice."
+    Write-Host "Note: loose core files also exist under $Target. Run '.\install.ps1 -Uninstall' to remove duplicate loose core files (optional loose rules are preserved)."
   }
 }

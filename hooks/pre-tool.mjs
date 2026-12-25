@@ -17,6 +17,7 @@ import {
   extractCommand,
   extractEventContext,
   extractRedirectTargets,
+  extractWrapperSubcommands,
   extractWritePaths,
   extractWriteTexts,
   getStateFile,
@@ -24,7 +25,6 @@ import {
   isMemoryOrRuleFile,
   isTestFile,
   isVerifiableCodeFile,
-  isVerificationCommand,
   normalizePath,
   parseShellCommands,
   readState,
@@ -85,13 +85,28 @@ function parseSkillsStatus(cwd) {
   if (!cwd) return [];
   const timeoutMs = subprocessBudgetMs(1200);
   if (timeoutMs <= 0) return [];
-  const skillsDir = path.join(cwd, ".agents", "skills");
-  if (!fs.existsSync(skillsDir)) return [];
+  const startedAt = Date.now();
+  let repoRoot = cwd;
   try {
-    const out = execFileSync("git", ["status", "--porcelain", "--", ".agents/skills"], {
+    const top = execFileSync("git", ["rev-parse", "--show-toplevel"], {
       cwd,
       encoding: "utf8",
-      timeout: timeoutMs,
+      timeout: Math.min(timeoutMs, 500),
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (top) repoRoot = path.resolve(top);
+  } catch {
+    return [];
+  }
+  const skillsDir = path.join(repoRoot, ".agents", "skills");
+  if (!fs.existsSync(skillsDir)) return [];
+  const remaining = timeoutMs - (Date.now() - startedAt);
+  if (remaining <= 50) return [];
+  try {
+    const out = execFileSync("git", ["status", "--porcelain", "--", ".agents/skills"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      timeout: remaining,
       stdio: ["ignore", "pipe", "ignore"],
     });
     return out
@@ -109,9 +124,33 @@ function parseSkillsStatus(cwd) {
 }
 
 function normalizeGitPathspec(p) {
-  return normalizePath(p)
+  const stripped = normalizePath(p)
     .toLowerCase()
     .replace(/^(?::\([^)]*\)|:\/|\.\/)+/, "");
+  if (!stripped) return "";
+  return path.posix.normalize(stripped.replace(/\/{2,}/g, "/")).replace(/\/+$/, "");
+}
+
+function shortCommitFlagTakesNextArg(tok) {
+  if (!/^-[a-zA-Z]+$/.test(tok) || tok.startsWith("--")) return false;
+  const letters = tok.slice(1);
+  for (let i = 0; i < letters.length; i++) {
+    if ("mFCct".includes(letters[i])) {
+      // Only consumes the NEXT argv token if the value-taking flag is the FINAL letter (no attached value).
+      return i === letters.length - 1;
+    }
+  }
+  return false;
+}
+
+function shortCommitFlagHasAll(tok) {
+  if (!/^-[a-zA-Z]+$/.test(tok) || tok.startsWith("--")) return false;
+  const letters = tok.slice(1);
+  for (let i = 0; i < letters.length; i++) {
+    if ("mFCct".includes(letters[i])) return false;
+    if (letters[i] === "a") return true;
+  }
+  return false;
 }
 
 function checkGitSkillsSegment(rawTokens, cwd) {
@@ -182,7 +221,7 @@ function checkGitSkillsSegment(rawTokens, cwd) {
       // so commit messages never trigger path matches or flag checks.
       if (
         isGitCommit &&
-        (COMMIT_LONG_VALUE_FLAGS.has(tok) || (/^-[a-zA-Z]*[mFCct]$/.test(tok) && !tok.startsWith("--")))
+        (COMMIT_LONG_VALUE_FLAGS.has(tok) || shortCommitFlagTakesNextArg(tok))
       ) {
         j++;
       }
@@ -195,7 +234,7 @@ function checkGitSkillsSegment(rawTokens, cwd) {
   const targetsSkills = nonFlags.some((p) => {
     const lower = normalizeGitPathspec(p);
     if (lower === ".agents/skills/.gitkeep") return false;
-    return lower === ".agents/skills" || lower.startsWith(".agents/skills/") || lower.includes("/.agents/skills/");
+    return /(?:^|\/)\.agents\/skills(?:\/|$)/.test(lower);
   });
   if (targetsSkills) {
     return "nogravity skills-policy guard: this git command targets .agents/skills/. Review newly created or updated project skills before staging or committing.";
@@ -222,13 +261,18 @@ function checkGitSkillsSegment(rawTokens, cwd) {
         t === "--all" ||
         t === "-u" ||
         t === "--update" ||
+        t === "--no-ignore-removal" ||
         (/^-[a-zA-Z]+$/.test(t) && (t.includes("A") || t.includes("u")))
     ) ||
-      nonFlags.some((p) => [".", "./", "*", "./*", ".*", "./.*", "**", "./**", ":", ":/", "./."].includes(p)));
+      nonFlags.some((p) => {
+        const lowerRaw = p.toLowerCase();
+        if (lowerRaw === ":(top)" || lowerRaw === ":(top)." || lowerRaw === ":(top)/") return true;
+        return [".", "./", "*", "./*", ".*", "./.*", "**", "./**", ":", ":/", "./."].includes(p);
+      }));
 
   const isCommitAll =
     isGitCommit &&
-    activeFlags.some((t) => t === "--all" || (/^-[a-zA-Z]+$/.test(t) && !t.startsWith("--") && t.includes("a")));
+    activeFlags.some((t) => t === "--all" || shortCommitFlagHasAll(t));
 
   if (isBroadAdd || isCommitAll || isGitCommit) {
     const entries = parseSkillsStatus(effectiveCwd);
@@ -252,6 +296,12 @@ function checkGitSkillsGuard(command, cwd, depth = 0) {
 
   const { segments, embeddedCommands } = parseShellCommands(cmd);
   for (const segObj of segments) {
+    if (depth < 3) {
+      for (const wSub of extractWrapperSubcommands(segObj.tokens)) {
+        const inner = checkGitSkillsGuard(wSub, cwd, depth + 1);
+        if (inner) return inner;
+      }
+    }
     const hit = checkGitSkillsSegment(segObj.tokens, cwd);
     if (hit) return hit;
 
@@ -464,8 +514,9 @@ if (SHELL_TOOLS.has(toolName)) {
     process.exit(0);
   }
 
-  // Record pre-command git worktree baseline so PostToolUse detects shell-based code edits (e.g. sed -i).
-  if (cwd && !isIgnorableProbeCommand(command) && !isVerificationCommand(command)) {
+  // Record pre-command git worktree baseline so PostToolUse detects shell-based code edits (e.g. sed -i,
+  // including chained `sed -i ... && ./check.sh` when verification fails or creates new modules).
+  if (cwd && !isIgnorableProbeCommand(command)) {
     const snap = computeCodeWorktreeSnapshot(cwd, payload.artifactDirectoryPath, subprocessBudgetMs(1000));
     if (snap !== null) {
       const stateFile = getStateFile(payload);

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset CDPATH
 
 # Non-destructive installer for nogravity (Linux / macOS / WSL).
 # Core rules are installed by default; optional rules require explicit flags.
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-TARGET_DIR="${HOME}/.gemini/config"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+TARGET_DIR=""
 PLUGIN_MODE=0
 WITH_GRAPHIFY=0
 WITH_GIT_COMMANDS=0
@@ -51,8 +52,8 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1 ;;
     --force) FORCE=1 ;;
     --target)
-      if [ $# -lt 2 ] || [ -z "$2" ] || [[ "$2" == -* ]]; then
-        echo "Error: --target requires a directory path (cannot start with '-')" >&2
+      if [ $# -lt 2 ] || [ -z "${2//[[:space:]]/}" ] || [[ "$2" == -* ]]; then
+        echo "Error: --target requires a directory path (cannot be empty or start with '-')" >&2
         exit 1
       fi
       TARGET_DIR="$2"
@@ -70,6 +71,14 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+if [ -z "$TARGET_DIR" ]; then
+  if [ -z "${HOME:-}" ]; then
+    echo "Error: HOME is unset; pass --target DIR explicitly." >&2
+    exit 1
+  fi
+  TARGET_DIR="${HOME}/.gemini/config"
+fi
 
 PLUGIN_FILES=(
   "plugin.json"
@@ -100,23 +109,33 @@ ALL_LOOSE_FILES=(
   "skills/review-now/SKILL.md"
 )
 
+CORE_LOOSE_FILES=(
+  "rules/handover.md"
+  "rules/skills-policy.md"
+  "rules/verification.md"
+  "skills/init-agent-setup/SKILL.md"
+  "skills/graduate-gotchas/SKILL.md"
+  "skills/no-comments/SKILL.md"
+  "skills/review-now/SKILL.md"
+)
+
 # Resolve a symlink's target to a canonical physical path when its target exists,
 # falling back to the raw readlink value (safe for dangling symlinks).
 resolve_link_target() {
   local link_path="$1"
   local raw
-  raw="$(readlink "$link_path")"
+  raw="$(readlink -- "$link_path")"
   if [ -d "$link_path" ]; then
-    (cd "$link_path" 2>/dev/null && pwd -P) || printf '%s\n' "$raw"
+    (cd -- "$link_path" 2>/dev/null && pwd -P) || printf '%s\n' "$raw"
   elif [ -e "$link_path" ]; then
     local dir base
-    dir="$(dirname "$raw")"
-    base="$(basename "$raw")"
+    dir="$(dirname -- "$raw")"
+    base="$(basename -- "$raw")"
     if [[ "$raw" != /* ]]; then
-      dir="$(dirname "$link_path")/${dir}"
+      dir="$(dirname -- "$link_path")/${dir}"
     fi
     local phys_dir
-    phys_dir="$(cd "$dir" 2>/dev/null && pwd -P)" || { printf '%s\n' "$raw"; return; }
+    phys_dir="$(cd -- "$dir" 2>/dev/null && pwd -P)" || { printf '%s\n' "$raw"; return; }
     printf '%s/%s\n' "$phys_dir" "$base"
   else
     printf '%s\n' "$raw"
@@ -127,12 +146,58 @@ link_matches_path() {
   local link_path="$1"
   local expected="$2"
   local raw resolved
-  raw="$(readlink "$link_path")"
+  raw="$(readlink -- "$link_path")"
   if [ "$raw" = "$expected" ]; then
     return 0
   fi
   resolved="$(resolve_link_target "$link_path")"
   [ "$resolved" = "$expected" ]
+}
+
+remove_path_safe() {
+  local p="$1"
+  if [ -d "$p" ] && [ ! -L "$p" ]; then
+    rm -rf -- "$p"
+  else
+    rm -f -- "$p"
+  fi
+}
+
+is_known_plugin_rel() {
+  local rel="$1"
+  local item
+  for item in "${PLUGIN_FILES[@]}"; do
+    if [ "$item" = "$rel" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+plugin_dir_has_extra_entries() {
+  local base="$1"
+  if [ ! -d "$base" ] || [ -L "$base" ]; then
+    return 1
+  fi
+  local entry rel
+  while IFS= read -r -d '' entry; do
+    rel="${entry#"${base}/"}"
+    if [ -d "$entry" ] && [ ! -L "$entry" ]; then
+      case "$rel" in
+        assets|rules|skills|hooks|skills/init-agent-setup|skills/graduate-gotchas|skills/no-comments|skills/review-now)
+          continue
+          ;;
+        *)
+          return 0
+          ;;
+      esac
+    else
+      if ! is_known_plugin_rel "$rel"; then
+        return 0
+      fi
+    fi
+  done < <(find "$base" -mindepth 1 -print0 2>/dev/null)
+  return 1
 }
 
 has_remaining_nogravity_files() {
@@ -161,12 +226,25 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
       if [ "$DRY_RUN" -eq 1 ]; then
         echo "DRY-RUN  REMOVE $PLUGIN_DST"
       else
-        rm -f "$PLUGIN_DST"
+        rm -f -- "$PLUGIN_DST"
         echo "REMOVE   $PLUGIN_DST"
       fi
       removed=1
     else
       echo "SKIP     plugins/nogravity (symlink points elsewhere; use --force to remove)"
+      skipped=1
+    fi
+  elif [ ! -d "$PLUGIN_DST" ]; then
+    if [ "$FORCE" -eq 1 ]; then
+      if [ "$DRY_RUN" -eq 1 ]; then
+        echo "DRY-RUN  REMOVE $PLUGIN_DST"
+      else
+        rm -f -- "$PLUGIN_DST"
+        echo "REMOVE   $PLUGIN_DST"
+      fi
+      removed=1
+    else
+      echo "SKIP     plugins/nogravity (exists as non-directory; use --force to remove)"
       skipped=1
     fi
   else
@@ -191,7 +269,7 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
       if [ "$DRY_RUN" -eq 1 ]; then
         echo "DRY-RUN  REMOVE $dst"
       else
-        rm -f "$dst"
+        remove_path_safe "$dst"
         echo "REMOVE   $dst"
       fi
       removed=$((removed + 1))
@@ -199,7 +277,7 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
     if [ "$DRY_RUN" -eq 0 ]; then
       for sub in "skills/init-agent-setup" "skills/graduate-gotchas" "skills/no-comments" "skills/review-now" "skills" "rules" "hooks" "assets" ""; do
         dir="${PLUGIN_DST}${sub:+/$sub}"
-        rmdir "$dir" 2>/dev/null || true
+        rmdir -- "$dir" 2>/dev/null || true
       done
     fi
   fi
@@ -212,7 +290,7 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
   if [ "$WITH_GIT_COMMANDS" -eq 1 ]; then
     OPT_LOOSE+=("rules/git-commands.md")
   fi
-  for rel in "${OPT_LOOSE[@]}"; do
+  for rel in ${OPT_LOOSE[@]+"${OPT_LOOSE[@]}"}; do
     src="${SCRIPT_DIR}/config/${rel}"
     dst="${TARGET_DIR}/${rel}"
     if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
@@ -233,7 +311,7 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
       echo "DRY-RUN  REMOVE $dst"
     else
-      rm -f "$dst"
+      remove_path_safe "$dst"
       echo "REMOVE   $dst"
     fi
     removed=$((removed + 1))
@@ -250,11 +328,11 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
           break
         fi
       done
-      if [ "$other_loose" -eq 0 ]; then
+      if [ "$other_loose" -eq 0 ] && ! plugin_dir_has_extra_entries "$PLUGIN_DST"; then
         echo "DRY-RUN  REMOVE ${TARGET_DIR}/.nogravity-version"
       fi
     elif ! has_remaining_nogravity_files; then
-      rm -f "${TARGET_DIR}/.nogravity-version"
+      rm -f -- "${TARGET_DIR}/.nogravity-version"
       echo "REMOVE   ${TARGET_DIR}/.nogravity-version"
     fi
   fi
@@ -272,7 +350,7 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
       rem_opt+=("$opt")
     fi
   done
-  if [ "${#rem_opt[@]}" -gt 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+  if [ "${rem_opt+set}" = "set" ] && [ "${#rem_opt[@]}" -gt 0 ] && [ "$DRY_RUN" -eq 0 ]; then
     echo "Note: optional loose rule(s) remain under ${TARGET_DIR} (${rem_opt[*]}). Pass --with-graphify / --with-git-commands / --all to remove them too."
   fi
   exit 0
@@ -282,8 +360,25 @@ if [ "$UNINSTALL" -eq 1 ]; then
   removed=0
   skipped=0
   absent=0
+  plugin_present=0
+  if [ -e "${TARGET_DIR}/plugins/nogravity" ] || [ -L "${TARGET_DIR}/plugins/nogravity" ]; then
+    plugin_present=1
+  fi
 
-  for rel in "${ALL_LOOSE_FILES[@]}"; do
+  UNINSTALL_LOOSE=()
+  if [ "$plugin_present" -eq 1 ]; then
+    UNINSTALL_LOOSE=("${CORE_LOOSE_FILES[@]}")
+    if [ "$WITH_GRAPHIFY" -eq 1 ]; then
+      UNINSTALL_LOOSE+=("rules/graphify.md")
+    fi
+    if [ "$WITH_GIT_COMMANDS" -eq 1 ]; then
+      UNINSTALL_LOOSE+=("rules/git-commands.md")
+    fi
+  else
+    UNINSTALL_LOOSE=("${ALL_LOOSE_FILES[@]}")
+  fi
+
+  for rel in ${UNINSTALL_LOOSE[@]+"${UNINSTALL_LOOSE[@]}"}; do
     src="${SCRIPT_DIR}/config/${rel}"
     dst="${TARGET_DIR}/${rel}"
 
@@ -308,25 +403,25 @@ if [ "$UNINSTALL" -eq 1 ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
       echo "DRY-RUN  REMOVE $dst"
     else
-      rm -f "$dst"
+      remove_path_safe "$dst"
       echo "REMOVE   $dst"
     fi
     removed=$((removed + 1))
   done
 
   if [ "$DRY_RUN" -eq 0 ]; then
-    rmdir "${TARGET_DIR}/skills/init-agent-setup" 2>/dev/null || true
-    rmdir "${TARGET_DIR}/skills/graduate-gotchas" 2>/dev/null || true
-    rmdir "${TARGET_DIR}/skills/no-comments" 2>/dev/null || true
-    rmdir "${TARGET_DIR}/skills/review-now" 2>/dev/null || true
+    rmdir -- "${TARGET_DIR}/skills/init-agent-setup" 2>/dev/null || true
+    rmdir -- "${TARGET_DIR}/skills/graduate-gotchas" 2>/dev/null || true
+    rmdir -- "${TARGET_DIR}/skills/no-comments" 2>/dev/null || true
+    rmdir -- "${TARGET_DIR}/skills/review-now" 2>/dev/null || true
   fi
   if [ "$skipped" -eq 0 ] && [ -f "${TARGET_DIR}/.nogravity-version" ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
-      if [ ! -e "${TARGET_DIR}/plugins/nogravity" ] && [ ! -L "${TARGET_DIR}/plugins/nogravity" ]; then
+      if [ "$plugin_present" -eq 0 ]; then
         echo "DRY-RUN  REMOVE ${TARGET_DIR}/.nogravity-version"
       fi
     elif ! has_remaining_nogravity_files; then
-      rm -f "${TARGET_DIR}/.nogravity-version"
+      rm -f -- "${TARGET_DIR}/.nogravity-version"
       echo "REMOVE   ${TARGET_DIR}/.nogravity-version"
     fi
   fi
@@ -338,20 +433,24 @@ if [ "$UNINSTALL" -eq 1 ]; then
   if [ "$skipped" -gt 0 ]; then
     echo "Review skipped files before re-running with --force."
   fi
+  if [ "$plugin_present" -eq 1 ]; then
+    kept_opt=()
+    if [ "$WITH_GRAPHIFY" -eq 0 ] && { [ -e "${TARGET_DIR}/rules/graphify.md" ] || [ -L "${TARGET_DIR}/rules/graphify.md" ]; }; then
+      kept_opt+=("rules/graphify.md")
+    fi
+    if [ "$WITH_GIT_COMMANDS" -eq 0 ] && { [ -e "${TARGET_DIR}/rules/git-commands.md" ] || [ -L "${TARGET_DIR}/rules/git-commands.md" ]; }; then
+      kept_opt+=("rules/git-commands.md")
+    fi
+    if [ "${kept_opt+set}" = "set" ] && [ "${#kept_opt[@]}" -gt 0 ]; then
+      echo "Note: preserved optional loose rule(s) alongside active plugin (${kept_opt[*]}). Pass --with-graphify / --with-git-commands / --all to remove them too."
+    fi
+  fi
   exit 0
 fi
 
 FILES=()
 if [ "$PLUGIN_MODE" -eq 0 ]; then
-  FILES+=(
-    "rules/handover.md"
-    "rules/skills-policy.md"
-    "rules/verification.md"
-    "skills/init-agent-setup/SKILL.md"
-    "skills/graduate-gotchas/SKILL.md"
-    "skills/no-comments/SKILL.md"
-    "skills/review-now/SKILL.md"
-  )
+  FILES=("${CORE_LOOSE_FILES[@]}")
 fi
 
 if [ "$WITH_GRAPHIFY" -eq 1 ]; then
@@ -380,9 +479,9 @@ if [ "$PLUGIN_MODE" -eq 1 ]; then
         if [ "$DRY_RUN" -eq 1 ]; then
           echo "DRY-RUN  REPLACE plugins/nogravity -> $PLUGIN_DST"
         else
-          rm -rf "$PLUGIN_DST"
-          mkdir -p "$(dirname "$PLUGIN_DST")"
-          ln -s "$SCRIPT_DIR" "$PLUGIN_DST"
+          rm -rf -- "$PLUGIN_DST"
+          mkdir -p -- "$(dirname -- "$PLUGIN_DST")"
+          ln -s -- "$SCRIPT_DIR" "$PLUGIN_DST"
           echo "REPLACE  plugins/nogravity -> $PLUGIN_DST"
         fi
         overwritten=$((overwritten + 1))
@@ -391,8 +490,8 @@ if [ "$PLUGIN_MODE" -eq 1 ]; then
       if [ "$DRY_RUN" -eq 1 ]; then
         echo "DRY-RUN  LINK plugins/nogravity -> $PLUGIN_DST"
       else
-        mkdir -p "$(dirname "$PLUGIN_DST")"
-        ln -s "$SCRIPT_DIR" "$PLUGIN_DST"
+        mkdir -p -- "$(dirname -- "$PLUGIN_DST")"
+        ln -s -- "$SCRIPT_DIR" "$PLUGIN_DST"
         echo "LINK     plugins/nogravity -> $PLUGIN_DST"
       fi
       installed=$((installed + 1))
@@ -410,7 +509,7 @@ if [ "$PLUGIN_MODE" -eq 1 ]; then
         if [ "$DRY_RUN" -eq 1 ]; then
           echo "DRY-RUN  UNLINK $PLUGIN_DST"
         else
-          rm -f "$PLUGIN_DST"
+          rm -f -- "$PLUGIN_DST"
           echo "UNLINK   $PLUGIN_DST"
         fi
       fi
@@ -451,16 +550,16 @@ if [ "$PLUGIN_MODE" -eq 1 ]; then
           echo "DRY-RUN  $action plugins/nogravity/$rel -> $dst"
           continue
         fi
-        mkdir -p "$(dirname "$dst")"
-        rm -f "$dst"
-        cp "$src" "$dst"
+        mkdir -p -- "$(dirname -- "$dst")"
+        remove_path_safe "$dst"
+        cp -- "$src" "$dst"
         echo "$action  plugins/nogravity/$rel -> $dst"
       done
     fi
   fi
 fi
 
-for rel in "${FILES[@]}"; do
+for rel in ${FILES[@]+"${FILES[@]}"}; do
   src="${SCRIPT_DIR}/config/${rel}"
   dst="${TARGET_DIR}/${rel}"
 
@@ -503,12 +602,12 @@ for rel in "${FILES[@]}"; do
     continue
   fi
 
-  mkdir -p "$(dirname "$dst")"
+  mkdir -p -- "$(dirname -- "$dst")"
+  remove_path_safe "$dst"
   if [ "$USE_SYMLINK" -eq 1 ]; then
-    ln -sfn "$src" "$dst"
+    ln -sfn -- "$src" "$dst"
   else
-    rm -f "$dst"
-    cp "$src" "$dst"
+    cp -- "$src" "$dst"
   fi
   echo "$action  $rel -> $dst"
 done
@@ -517,14 +616,14 @@ VERSION="unknown"
 if command -v git >/dev/null 2>&1 && git -C "$SCRIPT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   VERSION="$(git -C "$SCRIPT_DIR" describe --tags --always --dirty 2>/dev/null || echo "unknown")"
 else
-  base="$(basename "$SCRIPT_DIR")"
+  base="$(basename -- "$SCRIPT_DIR")"
   if [[ "$base" == nogravity-* ]]; then
     VERSION="${base#nogravity-}"
   fi
 fi
 
-if [ "$DRY_RUN" -eq 0 ]; then
-  mkdir -p "$TARGET_DIR"
+if [ "$DRY_RUN" -eq 0 ] && { [ $((installed + overwritten)) -gt 0 ] || { [ "$skipped" -eq 0 ] && [ "$unchanged" -gt 0 ]; }; }; then
+  mkdir -p -- "$TARGET_DIR"
   printf '%s\n' "$VERSION" > "${TARGET_DIR}/.nogravity-version"
 fi
 
@@ -539,13 +638,13 @@ if [ "$skipped" -gt 0 ]; then
 fi
 if [ "$PLUGIN_MODE" -eq 1 ]; then
   dup=0
-  for loose in "rules/handover.md" "rules/skills-policy.md" "rules/verification.md" "skills/init-agent-setup/SKILL.md" "skills/graduate-gotchas/SKILL.md" "skills/no-comments/SKILL.md" "skills/review-now/SKILL.md"; do
+  for loose in "${CORE_LOOSE_FILES[@]}"; do
     if [ -e "${TARGET_DIR}/${loose}" ] || [ -L "${TARGET_DIR}/${loose}" ]; then
       dup=1
       break
     fi
   done
   if [ "$dup" -eq 1 ]; then
-    echo "Note: loose core files also exist under ${TARGET_DIR}. Run './install.sh --uninstall' to avoid loading core rules twice."
+    echo "Note: loose core files also exist under ${TARGET_DIR}. Run './install.sh --uninstall' to remove duplicate loose core files (optional loose rules are preserved)."
   fi
 fi

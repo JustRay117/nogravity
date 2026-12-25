@@ -6,9 +6,16 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  computeCodeWorktreeSnapshot,
+  countFileLines,
+  extractCommandExecutables,
+  extractEventContext,
   getStateFile,
+  isIgnorableProbeCommand,
   isReviewableCodeFile,
   isTestFile,
+  isVerificationCommand,
+  readState,
 } from "../hooks/lib.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -1939,5 +1946,276 @@ test("adversarial-review nudge: detects shell-created untracked large modules an
   } finally {
     fs.rmSync(gitRepo, { recursive: true, force: true });
     fs.rmSync(gitArt, { recursive: true, force: true });
+  }
+});
+
+test("verification & probe fail-closed regressions: short-circuit ||, case flags, positional -c/-n, error shapes, all-SKIP, and glue exes", () => {
+  // 1. Short-circuit ||, background &, and un-pipefailed | before verifier MUST NOT pass
+  for (const bad of [
+    "true || ./check.sh",
+    "git status || npm test",
+    "echo hi & ./check.sh",
+    "echo hi | ./check.sh",
+    "pytest -V",
+    "mypy -V",
+    "flake8 -V",
+    "shellcheck -V",
+    "node scripts/seed.mjs -c prod.json",
+    "node -e 'process.exit(0)' -- -c",
+    "bash scripts/deploy.sh -n staging",
+    "bash -c 'echo hi' -n",
+  ]) {
+    assert.equal(isVerificationCommand(bad), false, `Must NOT treat '${bad}' as a verification command`);
+  }
+
+  // Happy paths that MUST still pass
+  for (const good of [
+    "pytest -W error",
+    "python3 -m unittest discover -s tests",
+    "node --check scripts/validate.mjs",
+    "node -c scripts/validate.mjs",
+    "bash -n install.sh",
+    "pwsh ./check.ps1",
+    "terraform fmt -check",
+    "set -eo pipefail; npm test | head -20",
+  ]) {
+    assert.equal(isVerificationCommand(good), true, `Expected '${good}' to be a verification command`);
+  }
+
+  // 2. Probe command embedded substitution & read-only git flags
+  assert.equal(isIgnorableProbeCommand("git config --get user.name"), true);
+  assert.equal(isIgnorableProbeCommand("git branch --show-current"), true);
+  assert.equal(isIgnorableProbeCommand("ls $(sed -i 's/a/b/' src/app.js)"), false);
+
+  // 3. Glue builtins excluded from extractCommandExecutables
+  assert.deepEqual(extractCommandExecutables("cd /app && docker compose up"), ["docker"]);
+  assert.deepEqual(extractCommandExecutables("cd /app && echo done && true"), []);
+
+  // 4. Signal-killed / timed-out / structured-object / top-level / string-exit error detection
+  for (const payload of [
+    { tool_name: "Bash", tool_input: { command: "./check.sh" }, tool_response: { exit_code: null, signal: "SIGKILL" } },
+    { tool_name: "Bash", tool_input: { command: "./check.sh" }, tool_response: { timedOut: true } },
+    { tool_name: "Bash", tool_input: { command: "./check.sh" }, tool_response: { timed_out: true } },
+    { tool_name: "Bash", tool_input: { command: "./check.sh" }, tool_response: { killed: true } },
+    { tool_name: "Bash", tool_input: { command: "./check.sh" }, tool_response: { error: { message: "ENOENT" } } },
+    { tool_name: "Bash", tool_input: { command: "./check.sh" }, exit_code: 1 },
+    { tool_name: "Bash", tool_input: { command: "./check.sh" }, tool_response: "Exit code: 1\nFAIL" },
+  ]) {
+    assert.equal(extractEventContext(payload).hadError, true, `Expected hadError=true for ${JSON.stringify(payload)}`);
+  }
+
+  // 5. All-SKIP ./check.sh output must NOT clear dirtyFiles
+  const repoDir = makeTempDir("nogravity-allskip-");
+  const artDir = makeTempDir("nogravity-allskip-art-");
+  try {
+    fs.writeFileSync(path.join(repoDir, "app.js"), "export const a = 1;\n", "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: "conv-allskip",
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      toolCall: { name: "write_file", args: { Path: path.join(repoDir, "app.js"), Content: "export const a = 1;\n" } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: "conv-allskip",
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+      toolResponse: { exitCode: 0, stdout: "SKIP  lint (missing)\nSummary: 0 passed, 0 failed, 1 skipped\n" },
+    });
+    const stopSkip = runHook("hooks/stop-verify.mjs", {
+      conversationId: "conv-allskip",
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopSkip.decision, "continue", "All-SKIP check.sh must leave dirtyFiles intact");
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(artDir, { recursive: true, force: true });
+  }
+});
+
+test("post-tool & stop-verify lifecycle gaps: monorepo subdir, chained fail verify, shell growth, Priority 1 isolation, stale counter reset, and Codex malformed stop", () => {
+  const repoDir = makeTempDir("nogravity-life-");
+  const artDir = makeTempDir("nogravity-life-art-");
+  const makeLines = (n) => Array.from({ length: n }, (_, i) => `const v${i} = ${i};`).join("\n") + "\n";
+
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: repoDir });
+    execFileSync("git", ["config", "user.email", "t@example.com"], { cwd: repoDir });
+    execFileSync("git", ["config", "user.name", "T"], { cwd: repoDir });
+    fs.mkdirSync(path.join(repoDir, "packages", "api"), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, "GEMINI.md"), "# Project\n", "utf8");
+    fs.writeFileSync(path.join(repoDir, "packages", "api", "index.js"), "export const v = 1;\n", "utf8");
+    execFileSync("git", ["add", "."], { cwd: repoDir });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+
+    // 1. Monorepo subdirectory worktree snapshot detects shell edit inside packages/api
+    const subCwd = path.join(repoDir, "packages", "api");
+    const snapBefore = computeCodeWorktreeSnapshot(subCwd, artDir);
+    fs.writeFileSync(path.join(subCwd, "index.js"), "export const v = 2;\n", "utf8");
+    const snapAfter = computeCodeWorktreeSnapshot(subCwd, artDir);
+    assert.notEqual(snapBefore["index.js"], snapAfter["index.js"]);
+    assert.notEqual(snapAfter["index.js"], "missing");
+    fs.writeFileSync(path.join(subCwd, "index.js"), "export const v = 1;\n", "utf8");
+
+    // 2. Chained edit + failing verify (`sed -i ... && ./check.sh`) still marks file dirty
+    const convChain = "conv-chain-fail";
+    runHook("hooks/pre-tool.mjs", {
+      conversationId: convChain,
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      toolCall: { name: "run_command", args: { CommandLine: "sed -i 's/1/2/' packages/api/index.js && ./check.sh" } },
+    });
+    fs.writeFileSync(path.join(repoDir, "packages", "api", "index.js"), "export const v = 2;\n", "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convChain,
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      toolCall: { name: "run_command", args: { CommandLine: "sed -i 's/1/2/' packages/api/index.js && ./check.sh" } },
+      toolResponse: { exitCode: 1 },
+    });
+    const stChain = readState(getStateFile({ conversationId: convChain, cwd: repoDir, artifactDirectoryPath: artDir }));
+    assert.ok(stChain.dirtyFiles.includes("packages/api/index.js"));
+    fs.writeFileSync(path.join(repoDir, "packages", "api", "index.js"), "export const v = 1;\n", "utf8");
+
+    // 3. Shell-created 80-line module grown to 170 lines in a second shell command triggers review nudge
+    const convGrow = "conv-shell-grow";
+    runHook("hooks/pre-tool.mjs", {
+      conversationId: convGrow,
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      toolCall: { name: "run_command", args: { CommandLine: "python3 -c 'pass'" } },
+    });
+    fs.writeFileSync(path.join(repoDir, "grow.js"), makeLines(80), "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convGrow,
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      toolCall: { name: "run_command", args: { CommandLine: "python3 -c 'pass'" } },
+    });
+    fs.writeFileSync(path.join(repoDir, "grow.js"), makeLines(170), "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convGrow,
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      toolCall: { name: "run_command", args: { CommandLine: "python3 -c 'pass'" } },
+    });
+    // Also test Priority 1 isolation: BEFORE verify, Turn 1 nudges Priority 1; Turn 2 (still unverified) allows without falling into Priority 2!
+    const stopP1 = runHook("hooks/stop-verify.mjs", {
+      conversationId: convGrow,
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopP1.decision, "continue");
+    assert.match(stopP1.reason, /verification guard/);
+
+    const stopP1Turn2 = runHook("hooks/stop-verify.mjs", {
+      conversationId: convGrow,
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopP1Turn2.decision, "allow", "Already-nudged Priority 1 must not fall through to Priority 2 while unverified");
+
+    // Now verify -> Priority 2 fires once for grow.js
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convGrow,
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopP2 = runHook("hooks/stop-verify.mjs", {
+      conversationId: convGrow,
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopP2.decision, "continue");
+    assert.match(stopP2.reason, /grow\.js/);
+
+    // Re-editing already-nudged grow.js + re-verifying prunes stale entry and does NOT re-nudge
+    fs.appendFileSync(path.join(repoDir, "grow.js"), "const more = 1;\n", "utf8");
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convGrow,
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      toolCall: { name: "edit_file", args: { Path: path.join(repoDir, "grow.js") } },
+    });
+    runHook("hooks/post-tool.mjs", {
+      conversationId: convGrow,
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      toolCall: { name: "run_command", args: { CommandLine: "./check.sh" } },
+    });
+    const stopP2Again = runHook("hooks/stop-verify.mjs", {
+      conversationId: convGrow,
+      cwd: repoDir,
+      artifactDirectoryPath: artDir,
+      terminationReason: "NO_TOOL_CALL",
+      continuationActive: false,
+    });
+    assert.equal(stopP2Again.decision, "allow");
+
+    // 4. Two separate single pre-edit bug repros do NOT leak failureCount across verified turns
+    const convRepro = "conv-repro-reset";
+    for (let turn = 0; turn < 2; turn++) {
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convRepro,
+        cwd: repoDir,
+        artifactDirectoryPath: artDir,
+        toolCall: { name: "run_command", args: { CommandLine: "pytest" } },
+        toolResponse: { exitCode: 1 },
+      });
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convRepro,
+        cwd: repoDir,
+        artifactDirectoryPath: artDir,
+        toolCall: { name: "edit_file", args: { Path: path.join(repoDir, "packages", "api", "index.js") } },
+      });
+      runHook("hooks/post-tool.mjs", {
+        conversationId: convRepro,
+        cwd: repoDir,
+        artifactDirectoryPath: artDir,
+        toolCall: { name: "run_command", args: { CommandLine: "pytest" } },
+        toolResponse: { exitCode: 0 },
+      });
+      const stopTurn = runHook("hooks/stop-verify.mjs", {
+        conversationId: convRepro,
+        cwd: repoDir,
+        artifactDirectoryPath: artDir,
+        terminationReason: "NO_TOOL_CALL",
+        continuationActive: false,
+      });
+      assert.equal(stopTurn.decision, "allow", `Single pre-edit repro on turn ${turn} must not trigger reflection`);
+    }
+
+    // 5. Boundary helpers: tests.py, specs.ts, >512 KB countFileLines, Codex env malformed Stop -> {}
+    assert.equal(isTestFile("myapp/tests.py"), true);
+    assert.equal(isTestFile("src/specs.ts"), true);
+    assert.equal(isTestFile("src/contest.js"), false);
+
+    const hugeFile = path.join(repoDir, "huge.js");
+    fs.writeFileSync(hugeFile, "const x = 1;\n".repeat(45000), "utf8"); // >512 KB
+    assert.ok(countFileLines(hugeFile, repoDir) >= 150, ">512 KB file must not return 0 lines");
+
+    const codexBadStop = JSON.parse(
+      execFileSync(process.execPath, [path.join(ROOT, "hooks/stop-verify.mjs")], {
+        cwd: ROOT,
+        input: "{not-valid-json",
+        encoding: "utf8",
+        timeout: 5000,
+        env: buildEnv({ CODEX_CI: "1" }),
+      }).trim()
+    );
+    assert.deepEqual(codexBadStop, {});
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(artDir, { recursive: true, force: true });
   }
 });

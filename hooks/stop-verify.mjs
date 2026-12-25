@@ -64,6 +64,8 @@ if (state.dirtyFiles && state.dirtyFiles.length > 0) {
     const reason = `nogravity verification guard: ${state.dirtyFiles.length} code/config file(s) (${sample}${extra}) were edited after the last passing verification run. Run ${preferredCheck} and inspect its output before completing — or explicitly state what could not be verified and why.`;
     continueStop(reason);
   }
+  // Already nudged for this unverified dirty revision; do not fall through to Priority 2/3 until verified.
+  allowStop();
 }
 
 // Priority 2: one-shot adversarial-review nudge when a substantial new non-test code module

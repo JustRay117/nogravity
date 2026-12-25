@@ -13,6 +13,7 @@ import {
   extractRedirectTargets,
   extractWritePaths,
   getStateFile,
+  isAllSkipVerifyOutput,
   isIgnorableProbeCommand,
   isLearningTargetFile,
   isReviewableCodeFile,
@@ -119,7 +120,8 @@ if (SHELL_TOOLS.has(toolName)) {
 
   // Detect code edits made via shell commands (e.g. sed -i, python -c, cat > file, git apply)
   // by diffing against the worktree fingerprint captured before the command or on last pass.
-  if (cwd && !isProbe && !isVerify) {
+  // Also run when a chained verify command fails (`sed -i ... && ./check.sh`) so edits are never dropped.
+  if (cwd && !isProbe && (!isVerify || hadError)) {
     const afterSnap = computeCodeWorktreeSnapshot(cwd, payload.artifactDirectoryPath);
     if (afterSnap !== null) {
       const current = peekState();
@@ -136,21 +138,21 @@ if (SHELL_TOOLS.has(toolName)) {
               s.touchedTestFile = true;
               s.largeNewModules = {};
             } else if (!s.touchedTestFile && isReviewableCodeFile(rel, cwd)) {
-              const lines = countFileLines(rel, cwd);
-              if (lines >= NEW_MODULE_REVIEW_LINES) {
-                const isNew =
-                  s.createdCodeFiles.includes(rel) ||
-                  (prevWorktree[rel] === undefined &&
-                    !s.preExistingFiles.includes(rel) &&
-                    isUntrackedGitFile(cwd, rel));
-                if (isNew) {
-                  if (!s.createdCodeFiles.includes(rel)) {
-                    s.createdCodeFiles.push(rel);
-                  }
+              const isNew =
+                s.createdCodeFiles.includes(rel) ||
+                (prevWorktree[rel] === undefined &&
+                  !s.preExistingFiles.includes(rel) &&
+                  isUntrackedGitFile(cwd, rel));
+              if (isNew && !s.createdCodeFiles.includes(rel)) {
+                s.createdCodeFiles.push(rel);
+              }
+              if (s.createdCodeFiles.includes(rel)) {
+                const lines = countFileLines(rel, cwd);
+                if (lines >= NEW_MODULE_REVIEW_LINES) {
                   s.largeNewModules[rel] = lines;
+                } else if (s.largeNewModules[rel]) {
+                  delete s.largeNewModules[rel];
                 }
-              } else if (s.largeNewModules[rel]) {
-                delete s.largeNewModules[rel];
               }
             }
           }
@@ -192,15 +194,52 @@ if (SHELL_TOOLS.has(toolName)) {
       s.reflectionNudged = false;
     }
   } else if (isVerify) {
-    const s = mutateState();
-    s.dirtyFiles = [];
-    s.verifyNudgedKey = "";
-    if (cwd) {
-      const snap = computeCodeWorktreeSnapshot(cwd, payload.artifactDirectoryPath);
-      if (snap !== null) s.worktreeFiles = snap;
-    }
-    if (!s.learnedThisCycle && (s.failureCount >= 2 || (s.failureCount >= 1 && s.failedAfterEdit))) {
-      s.recoveredAfterFailure = true;
+    const allSkip = isAllSkipVerifyOutput(payload);
+    if (!allSkip) {
+      const s = mutateState();
+      if (cwd) {
+        const snap = computeCodeWorktreeSnapshot(cwd, payload.artifactDirectoryPath);
+        if (snap !== null) {
+          if (s.worktreeFiles !== null) {
+            const changed = diffWorktreeSnapshots(s.worktreeFiles, snap);
+            for (const rel of changed) {
+              if (isTestFile(rel)) {
+                s.touchedTestFile = true;
+                s.largeNewModules = {};
+              } else if (!s.touchedTestFile && isReviewableCodeFile(rel, cwd)) {
+                const isNew =
+                  s.createdCodeFiles.includes(rel) ||
+                  (s.worktreeFiles[rel] === undefined &&
+                    !s.preExistingFiles.includes(rel) &&
+                    isUntrackedGitFile(cwd, rel));
+                if (isNew && !s.createdCodeFiles.includes(rel)) {
+                  s.createdCodeFiles.push(rel);
+                }
+                if (s.createdCodeFiles.includes(rel)) {
+                  const lines = countFileLines(rel, cwd);
+                  if (lines >= NEW_MODULE_REVIEW_LINES) {
+                    s.largeNewModules[rel] = lines;
+                  } else if (s.largeNewModules[rel]) {
+                    delete s.largeNewModules[rel];
+                  }
+                }
+              }
+            }
+          }
+          s.worktreeFiles = snap;
+        }
+      }
+      s.dirtyFiles = [];
+      s.verifyNudgedKey = "";
+      if (!s.learnedThisCycle && (s.failureCount >= 2 || (s.failureCount >= 1 && s.failedAfterEdit))) {
+        s.recoveredAfterFailure = true;
+      } else if (s.failureCount > 0 && !s.recoveredAfterFailure) {
+        // Clear single pre-edit bug repro counters once verified so they do not leak into later turns.
+        s.failureCount = 0;
+        s.failedAfterEdit = false;
+        s.failedCommands = [];
+        s.failedExecutables = [];
+      }
     }
   } else if (!isProbe) {
     const wroteLearningViaShell = extractRedirectTargets(command).some((t) => {
