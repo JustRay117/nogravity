@@ -1,7 +1,7 @@
 {
   "name": "nogravity",
   "displayName": "nogravity",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Weightless agent harness for Google Antigravity — rolling handovers, repo-scoped auto-learning, read-only verification, project skills, and deterministic safety hooks.",
   "logo": "assets/logo.svg",
   "author": {

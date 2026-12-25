@@ -2058,6 +2058,18 @@ test("post-tool & stop-verify lifecycle gaps: monorepo subdir, chained fail veri
     const snapAfter = computeCodeWorktreeSnapshot(subCwd, artDir);
     assert.notEqual(snapBefore["index.js"], snapAfter["index.js"]);
     assert.notEqual(snapAfter["index.js"], "missing");
+
+    // Also verify symlinked/aliased cwd (reproduces macOS /var->/private/var and Windows 8.3 RUNNER~1 paths)
+    if (process.platform !== "win32") {
+      const linkRepo = path.join(os.tmpdir(), `nogravity-linkrepo-${process.pid}-${Date.now()}`);
+      fs.symlinkSync(repoDir, linkRepo);
+      try {
+        const snapLink = computeCodeWorktreeSnapshot(path.join(linkRepo, "packages", "api"), artDir);
+        assert.equal(snapLink["index.js"], snapAfter["index.js"]);
+      } finally {
+        fs.rmSync(linkRepo, { force: true });
+      }
+    }
     fs.writeFileSync(path.join(subCwd, "index.js"), "export const v = 1;\n", "utf8");
 
     // 2. Chained edit + failing verify (`sed -i ... && ./check.sh`) still marks file dirty

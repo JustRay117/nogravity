@@ -2491,27 +2491,36 @@ export function detectShellSecretLeak(command, cwd) {
   return null;
 }
 
+function realpathOrResolve(p) {
+  const abs = path.resolve(p);
+  try {
+    return typeof fs.realpathSync.native === "function" ? fs.realpathSync.native(abs) : fs.realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
 export function computeCodeWorktreeSnapshot(cwd, artifactDir, timeoutMs = 1500) {
   if (!cwd || timeoutMs <= 0) return null;
   const startedAt = Date.now();
   try {
+    const resolvedCwd = realpathOrResolve(cwd);
     const topRaw = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-      cwd,
+      cwd: resolvedCwd,
       encoding: "utf8",
       timeout: Math.min(timeoutMs, 600),
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
-    const gitRoot = topRaw ? path.resolve(topRaw) : path.resolve(cwd);
+    const gitRoot = topRaw ? realpathOrResolve(topRaw) : resolvedCwd;
     const remaining = timeoutMs - (Date.now() - startedAt);
     if (remaining <= 50) return null;
 
     const out = execFileSync("git", ["status", "--porcelain", "-uall"], {
-      cwd,
+      cwd: resolvedCwd,
       encoding: "utf8",
       timeout: remaining,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    const resolvedCwd = path.resolve(cwd);
     const files = {};
     const lines = out.split(/\r?\n/).filter((line) => line.length >= 4);
     for (const line of lines.slice(0, 80)) {
@@ -2563,15 +2572,6 @@ export function diffWorktreeSnapshots(beforeFiles, afterFiles) {
     }
   }
   return changed;
-}
-
-function realpathOrResolve(p) {
-  const abs = path.resolve(p);
-  try {
-    return fs.realpathSync(abs);
-  } catch {
-    return abs;
-  }
 }
 
 export function resolveSafePathBinary(binName, cwd) {
