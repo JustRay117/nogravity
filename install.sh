@@ -91,6 +91,7 @@ PLUGIN_FILES=(
   "skills/graduate-gotchas/SKILL.md"
   "skills/no-comments/SKILL.md"
   "skills/review-now/SKILL.md"
+  "skills/dockerize/SKILL.md"
   "hooks/lib.mjs"
   "hooks/pre-tool.mjs"
   "hooks/post-tool.mjs"
@@ -107,6 +108,7 @@ ALL_LOOSE_FILES=(
   "skills/graduate-gotchas/SKILL.md"
   "skills/no-comments/SKILL.md"
   "skills/review-now/SKILL.md"
+  "skills/dockerize/SKILL.md"
 )
 
 CORE_LOOSE_FILES=(
@@ -117,6 +119,7 @@ CORE_LOOSE_FILES=(
   "skills/graduate-gotchas/SKILL.md"
   "skills/no-comments/SKILL.md"
   "skills/review-now/SKILL.md"
+  "skills/dockerize/SKILL.md"
 )
 
 # Resolve a symlink's target to a canonical physical path when its target exists,
@@ -184,7 +187,7 @@ plugin_dir_has_extra_entries() {
     rel="${entry#"${base}/"}"
     if [ -d "$entry" ] && [ ! -L "$entry" ]; then
       case "$rel" in
-        assets|rules|skills|hooks|skills/init-agent-setup|skills/graduate-gotchas|skills/no-comments|skills/review-now)
+        assets|rules|skills|hooks|skills/init-agent-setup|skills/graduate-gotchas|skills/no-comments|skills/review-now|skills/dockerize)
           continue
           ;;
         *)
@@ -275,7 +278,7 @@ if [ "$PLUGIN_MODE" -eq 1 ] && [ "$UNINSTALL" -eq 1 ]; then
       removed=$((removed + 1))
     done
     if [ "$DRY_RUN" -eq 0 ]; then
-      for sub in "skills/init-agent-setup" "skills/graduate-gotchas" "skills/no-comments" "skills/review-now" "skills" "rules" "hooks" "assets" ""; do
+      for sub in "skills/init-agent-setup" "skills/graduate-gotchas" "skills/no-comments" "skills/review-now" "skills/dockerize" "skills" "rules" "hooks" "assets" ""; do
         dir="${PLUGIN_DST}${sub:+/$sub}"
         rmdir -- "$dir" 2>/dev/null || true
       done
@@ -414,6 +417,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
     rmdir -- "${TARGET_DIR}/skills/graduate-gotchas" 2>/dev/null || true
     rmdir -- "${TARGET_DIR}/skills/no-comments" 2>/dev/null || true
     rmdir -- "${TARGET_DIR}/skills/review-now" 2>/dev/null || true
+    rmdir -- "${TARGET_DIR}/skills/dockerize" 2>/dev/null || true
   fi
   if [ "$skipped" -eq 0 ] && [ -f "${TARGET_DIR}/.nogravity-version" ]; then
     if [ "$DRY_RUN" -eq 1 ]; then

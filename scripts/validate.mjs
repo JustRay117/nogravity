@@ -38,7 +38,7 @@ const ALLOWED_HOOK_EVENTS = new Set([
 ]);
 
 export const CORE_RULES = ["handover.md", "skills-policy.md", "verification.md"];
-export const CORE_SKILLS = ["graduate-gotchas", "init-agent-setup", "no-comments", "review-now"];
+export const CORE_SKILLS = ["dockerize", "graduate-gotchas", "init-agent-setup", "no-comments", "review-now"];
 
 const FIXED_LF_FILES = [
   "install.sh",

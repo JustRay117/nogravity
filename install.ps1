@@ -228,6 +228,7 @@ $PluginFiles = @(
   "skills\graduate-gotchas\SKILL.md",
   "skills\no-comments\SKILL.md",
   "skills\review-now\SKILL.md",
+  "skills\dockerize\SKILL.md",
   "hooks\lib.mjs",
   "hooks\pre-tool.mjs",
   "hooks\post-tool.mjs",
@@ -243,7 +244,8 @@ $AllLooseFiles = @(
   "skills\init-agent-setup\SKILL.md",
   "skills\graduate-gotchas\SKILL.md",
   "skills\no-comments\SKILL.md",
-  "skills\review-now\SKILL.md"
+  "skills\review-now\SKILL.md",
+  "skills\dockerize\SKILL.md"
 )
 
 $CoreLooseFiles = @(
@@ -253,7 +255,8 @@ $CoreLooseFiles = @(
   "skills\init-agent-setup\SKILL.md",
   "skills\graduate-gotchas\SKILL.md",
   "skills\no-comments\SKILL.md",
-  "skills\review-now\SKILL.md"
+  "skills\review-now\SKILL.md",
+  "skills\dockerize\SKILL.md"
 )
 
 function Test-PluginDirHasExtraEntries {
@@ -262,7 +265,7 @@ function Test-PluginDirHasExtraEntries {
   if (($null -eq $item) -or (-not (Test-IsDirectoryEntry $item)) -or (Test-IsReparsePoint $BaseDir)) {
     return $false
   }
-  $knownDirs = @("assets", "rules", "skills", "hooks", "skills\init-agent-setup", "skills\graduate-gotchas", "skills\no-comments", "skills\review-now")
+  $knownDirs = @("assets", "rules", "skills", "hooks", "skills\init-agent-setup", "skills\graduate-gotchas", "skills\no-comments", "skills\review-now", "skills\dockerize")
   $prefix = $BaseDir.TrimEnd("\", "/") + "\"
   $entries = @(Get-ChildItem -LiteralPath $BaseDir -Recurse -Force -ErrorAction SilentlyContinue)
   foreach ($e in $entries) {
@@ -354,7 +357,7 @@ if ($Plugin -and $Uninstall) {
       $removed++
     }
     if (-not $DryRun) {
-      foreach ($sub in @("skills\init-agent-setup", "skills\graduate-gotchas", "skills\no-comments", "skills\review-now", "skills", "rules", "hooks", "assets", "")) {
+      foreach ($sub in @("skills\init-agent-setup", "skills\graduate-gotchas", "skills\no-comments", "skills\review-now", "skills\dockerize", "skills", "rules", "hooks", "assets", "")) {
         $d = if ($sub -eq "") { $PluginDst } else { Join-Path $PluginDst $sub }
         Remove-EmptyDirIfPresent $d
       }
@@ -481,6 +484,7 @@ if ($Uninstall) {
     Remove-EmptyDirIfPresent (Join-Path $Target "skills\graduate-gotchas")
     Remove-EmptyDirIfPresent (Join-Path $Target "skills\no-comments")
     Remove-EmptyDirIfPresent (Join-Path $Target "skills\review-now")
+    Remove-EmptyDirIfPresent (Join-Path $Target "skills\dockerize")
   }
   $verFile = Join-Path $Target ".nogravity-version"
   if (($skipped -eq 0) -and (Test-Path -LiteralPath $verFile -PathType Leaf)) {
