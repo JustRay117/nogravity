@@ -1,20 +1,24 @@
 ---
 name: release-versioning
-description: Standardizes container release versioning, immutable digest promotion, GitHub Actions CI/CD security gates, runtime version/probe contracts, and deployment adapters across Docker Swarm, Kubernetes + Argo CD GitOps, and static CDN/edge frontends. Use when creating or updating CI/CD release workflows, image version tags, /health or /ready endpoints, /version.json, or Swarm/K8s/CDN deploy scripts.
+description: Standardizes container release versioning, immutable digest promotion, registry least-privilege auth, runtime OCI/APP_VERSION and /health+/ready+/version.json contracts, rollback & expand-and-contract DB rules, and deployment adapters across Docker Swarm, Kubernetes + Argo CD GitOps, and static CDN/edge frontends. Use when defining image version tags, /health or /ready endpoints, /version.json, Swarm/K8s/CDN deploy scripts, or release rollback contracts.
 ---
 
 # Release Versioning & Delivery Standard (`/release-versioning`)
 
-Apply this skill whenever scaffolding or updating release versioning, CI/CD
-promotion pipelines, runtime version/probe exposure, or deploy scripts across
-any backend or frontend repository.
+Apply this skill whenever establishing or updating release version tags,
+immutable digest promotion, runtime version/probe exposure, registry auth
+boundaries, deploy scripts, or rollback contracts across any backend or
+frontend repository.
 
-- For full copy-ready templates (GitHub Actions YAML, OCI metadata block,
-  Swarm `deploy-<service>.sh`, Kustomize GitOps, and static CDN/edge checks),
-  read [references/VERSIONING.md](./references/VERSIONING.md).
-- For Dockerfile authoring, multi-stage optimization, `.dockerignore`, Compose
-  hardening, and local build/smoke verification, pair with `/dockerize` rather
-  than duplicating container hardening rules here.
+- For full copy-ready templates (OCI metadata block, Swarm `deploy-<service>.sh`,
+  Kustomize overlay contract, static CDN/edge `/version.json` check, and
+  rollback commands), read [references/VERSIONING.md](./references/VERSIONING.md).
+- Pair cleanly with the sibling skills rather than duplicating their rules:
+  - **`/dockerize`** owns Dockerfile authoring/hardening, `.dockerignore`,
+    entrypoints, Compose, and local container smoke tests.
+  - **`/github-workflow`** owns 3-stage parallel GitHub Actions CI/CD workflows
+    (`.github/workflows/*.yml`), security scanners, `.github/dependabot.yml`,
+    `.trivyignore`, and `scripts/ci-local.sh`.
 
 ## Hard Rules
 
@@ -27,11 +31,10 @@ any backend or frontend repository.
   diverging-branch repos: `<deploy-branch>-v<YYYY.MM.DD>.<run_number>-<short_sha>`;
   never for new or Kubernetes-bound services.)*
 - **Registry-agnostic & least privilege:** Parameterize `IMAGE_REPO` in
-  workflow `env:` (e.g. Docker Hub `<org>/<app>`, `ghcr.io/<org>/<app>`, or
-  cloud registry) so switching registries is a 2-line change. Use a scoped
-  Read/Write token (or OIDC) in CI and a separate **Read-only** token /
-  `imagePullSecret` on Swarm hosts and Kubernetes clusters. Use an SLA-backed
-  registry for production.
+  workflow `env:` or `vars.IMAGE_REPO` (never derived from `secrets.*`, so
+  GitHub Actions never masks downstream outputs). Use a scoped Read/Write token
+  (or OIDC) in CI and a separate **Read-only** token / `imagePullSecret` on
+  Swarm hosts and Kubernetes clusters. Use an SLA-backed registry for production.
 - **No `latest`, no force-overwrites, no self-hosted prod runners:** Never push
   or deploy `latest`/`*-latest`, never `git tag -f` deployed prod tags, never
   tag before deploy verification passes, and never run self-hosted GitHub
@@ -62,18 +65,14 @@ any backend or frontend repository.
      (readiness checking critical DB/external dependencies).
    - **Static frontends:** Keep relative same-origin `/api/*` paths; inject
      `APP_VERSION` before build and emit `/version.json`.
-4. **Scaffold or update GitHub Actions CI** (from [references/VERSIONING.md](./references/VERSIONING.md)):
-   - Add `concurrency:` (`cancel-in-progress: false`) per environment.
-   - Run **Gitleaks** (`fetch-depth: 0`) + stack SAST/tests -> build locally ->
-     **Trivy** CVE gate (`CRITICAL,HIGH`, `exit-code: 1`, `ignore-unfixed: true`)
-     -> push with `sbom: true` and `provenance: mode=max` -> export
-     `IMAGE_REF=<repo>:<tag>@<digest>`.
-   - Pass dynamic values via `env:` / `envs:` (never interpolate raw
-     `${{ ... }}` inside shell `run:` / `script:`); pin third-party Actions to
-     full 40-char commit SHAs in production repos.
-   - Create and push the annotated Git tag **only after** deploy verification
-     passes.
-5. **Configure the target delivery adapter:**
+4. **Align CI/CD pipeline contract** (use **`/github-workflow`** to scaffold
+   `.github/workflows/workflow.yml`, `.github/dependabot.yml`, `.trivyignore`,
+   and `scripts/ci-local.sh`):
+   - Enforce parallel Stage 1 security gates -> single environment-agnostic
+     build + Trivy image CVE gate -> push with `sbom: true` &
+     `provenance: mode=max` -> immutable `IMAGE_REF` promotion -> post-verify
+     annotated Git tag.
+5. **Configure the target delivery adapter** (from [references/VERSIONING.md](./references/VERSIONING.md)):
    - **Swarm (6A):** Create `deployer/deploy-<service>.sh` from template with
      `--restart-max-attempts 0`, `--update-failure-action=rollback`, no
      unconditional `--publish-add`, pre-flight service check, strict
@@ -91,8 +90,8 @@ any backend or frontend repository.
 
 ## Verification
 
-Before finishing any CI/metadata/deployer change:
-1. Validate workflow YAML parses cleanly (`python3 -c 'import yaml, sys; yaml.safe_load(open(sys.argv[1]))' <workflow.yml>` or equivalent parser).
-2. Lint any Swarm deploy script with `bash -n <script>` and `shellcheck -S warning <script>`.
-3. Verify the deploy script rejects missing args, `latest`/`*-latest`, wrong prefixes, cross-repo refs, and malformed digests, and checks both `UpdateStatus.State` and `@sha256:` digest (via offline mocked test or inspection — report explicitly if not runtime-tested).
-4. Confirm zero plaintext secrets, real private IPs/hosts, raw `${{ }}` shell interpolations, or `BUILD_ENV` backend bakes were introduced.
+Before finishing any release-metadata or deployer change:
+1. Lint any Swarm deploy script with `bash -n <script>` and `shellcheck -S warning <script>`.
+2. Verify the deploy script rejects missing args, `latest`/`*-latest`, wrong prefixes, cross-repo refs, and malformed digests, and checks both `UpdateStatus.State` and `@sha256:` digest (via offline mocked test or inspection — report explicitly if not runtime-tested).
+3. Confirm `/health` returns `version` without DB calls, `/ready` checks critical dependencies, and static frontends emit `/version.json` with relative `/api/*` paths.
+4. Confirm zero plaintext secrets, real private IPs/hosts, `:latest` references, or `BUILD_ENV` backend bakes were introduced.

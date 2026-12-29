@@ -10,7 +10,7 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 
 | Layer | Location | Scope | Purpose |
 | --- | --- | --- | --- |
-| **Global rules & skills** | `~/.gemini/config/plugins/nogravity/` *(plugin)* or<br>`~/.gemini/config/rules/` & `skills/` *(Windows: `%USERPROFILE%\.gemini\config\`)* | Every project on this machine | Universal agent rules (`trigger: always_on`), `/init-agent-setup`, `/graduate-gotchas`, `/no-comments`, `/review-now`, `/dockerize`, `/release-versioning`, and optional deterministic hooks (`hooks.json`). |
+| **Global rules & skills** | `~/.gemini/config/plugins/nogravity/` *(plugin)* or<br>`~/.gemini/config/rules/` & `skills/` *(Windows: `%USERPROFILE%\.gemini\config\`)* | Every project on this machine | Universal agent rules (`trigger: always_on`), `/init-agent-setup`, `/graduate-gotchas`, `/no-comments`, `/review-now`, `/dockerize`, `/release-versioning`, `/github-workflow`, and optional deterministic hooks (`hooks.json`). |
 | **Project files** | `<repo>/GEMINI.md`<br>`<repo>/HANDOVER.md`<br>`<repo>/.agents/`<br>`<repo>/check.sh` *(or `check.ps1`)* | Single repository | Project-specific memory, rules, runbooks, verification checks, and private local metadata. Workspace rules override global rules on conflict. |
 
 ### Global Rules Active in Every Project (`~9.8 KB` core / `~12.6 KB` with both optional rules)
@@ -32,7 +32,8 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 | `/no-comments` | `~/.gemini/config/skills/no-comments/SKILL.md` | Audits code diffs or selected files for comment slop, lint/type suppressions, and fragile constraint comments using a fresh read-only auditor pass. |
 | `/review-now` | `~/.gemini/config/skills/review-now/SKILL.md` | Runs an adversarial failure-mode review on the active diff or selected files using a fresh read-only auditor pass and proves fixes with real offline negative-path unit tests. |
 | `/dockerize` | `~/.gemini/config/skills/dockerize/SKILL.md` | Designs, audits, refactors, and verifies production-grade Dockerfiles, `.dockerignore` files, entrypoints, Compose files, and container CI builds across any stack. |
-| `/release-versioning` | `~/.gemini/config/skills/release-versioning/SKILL.md` *(+ `references/VERSIONING.md`)* | Standardizes immutable container release versioning, GitHub Actions CI/CD security gates, runtime version/probe contracts, and Swarm / K8s+Argo CD / static CDN delivery adapters. |
+| `/release-versioning` | `~/.gemini/config/skills/release-versioning/SKILL.md` *(+ `references/VERSIONING.md`)* | Standardizes immutable container release versioning, registry least-privilege auth, OCI/`APP_VERSION` + `/health` + `/ready` + `/version.json` contracts, rollback rules, and Swarm / K8s+Argo CD / static CDN delivery adapters. |
+| `/github-workflow` | `~/.gemini/config/skills/github-workflow/SKILL.md` *(+ `references/WORKFLOW.md`)* | Designs and hardens 3-stage parallel GitHub Actions CI/CD workflows (TruffleHog, Trivy IaC/image, Opengrep SAST, transitive dep audit, SBOM + `provenance: mode=max`), `.github/dependabot.yml`, `.trivyignore`, and `scripts/ci-local.sh`. |
 | `graphify` *(optional / installed separately)* | `~/.gemini/config/skills/graphify/SKILL.md` | Builds and queries a local offline code/knowledge graph in `graphify-out/`. |
 
 ---
@@ -119,7 +120,7 @@ Reference guide for the reproducible Antigravity setup installed globally on thi
 ### On another machine (or sharing with a friend)
 Give this markdown file to Antigravity and paste:
 
-> Read `ANTIGRAVITY-INIT-SETUP.md` and create the 10 core files (3 rules + 6 skills, including `release-versioning/references/VERSIONING.md`) from Section 6 at their exact paths under `~/.gemini/config/`. Do not overwrite existing files without asking. Ask me first whether to also include the 2 optional rules (`graphify.md`, only needed globally if you run Graphify without `/init-agent-setup`, and `git-commands.md`, only needed when the terminal sandbox mounts `.git/` read-only or blocks network access).
+> Read `ANTIGRAVITY-INIT-SETUP.md` and create the 12 core files (3 rules + 7 skills, including `references/` files) from Section 6 at their exact paths under `~/.gemini/config/`. Do not overwrite existing files without asking. Ask me first whether to also include the 2 optional rules (`graphify.md`, only needed globally if you run Graphify without `/init-agent-setup`, and `git-commands.md`, only needed when the terminal sandbox mounts `.git/` read-only or blocks network access).
 
 Notes:
 - **Graphify is optional:** `/init-agent-setup` scaffolds `.agents/rules/graphify.md` per-repo when Graphify is enabled (paying zero global tokens on other repos). Install `graphify.md` globally only if you run Graphify outside `/init-agent-setup` (it is a safe no-op unless `graphify-out/graph.json` exists). Install the local `graphify` CLI and its skill separately (the Graphify Marketplace plugin is only needed for Graphify's cloud/team MCP service).
@@ -713,21 +714,25 @@ Run everything that applies. If a tool is unavailable, list the checks not run; 
 ````markdown
 ---
 name: release-versioning
-description: Standardizes container release versioning, immutable digest promotion, GitHub Actions CI/CD security gates, runtime version/probe contracts, and deployment adapters across Docker Swarm, Kubernetes + Argo CD GitOps, and static CDN/edge frontends. Use when creating or updating CI/CD release workflows, image version tags, /health or /ready endpoints, /version.json, or Swarm/K8s/CDN deploy scripts.
+description: Standardizes container release versioning, immutable digest promotion, registry least-privilege auth, runtime OCI/APP_VERSION and /health+/ready+/version.json contracts, rollback & expand-and-contract DB rules, and deployment adapters across Docker Swarm, Kubernetes + Argo CD GitOps, and static CDN/edge frontends. Use when defining image version tags, /health or /ready endpoints, /version.json, Swarm/K8s/CDN deploy scripts, or release rollback contracts.
 ---
 
 # Release Versioning & Delivery Standard (`/release-versioning`)
 
-Apply this skill whenever scaffolding or updating release versioning, CI/CD
-promotion pipelines, runtime version/probe exposure, or deploy scripts across
-any backend or frontend repository.
+Apply this skill whenever establishing or updating release version tags,
+immutable digest promotion, runtime version/probe exposure, registry auth
+boundaries, deploy scripts, or rollback contracts across any backend or
+frontend repository.
 
-- For full copy-ready templates (GitHub Actions YAML, OCI metadata block,
-  Swarm `deploy-<service>.sh`, Kustomize GitOps, and static CDN/edge checks),
-  read [references/VERSIONING.md](./references/VERSIONING.md).
-- For Dockerfile authoring, multi-stage optimization, `.dockerignore`, Compose
-  hardening, and local build/smoke verification, pair with `/dockerize` rather
-  than duplicating container hardening rules here.
+- For full copy-ready templates (OCI metadata block, Swarm `deploy-<service>.sh`,
+  Kustomize overlay contract, static CDN/edge `/version.json` check, and
+  rollback commands), read [references/VERSIONING.md](./references/VERSIONING.md).
+- Pair cleanly with the sibling skills rather than duplicating their rules:
+  - **`/dockerize`** owns Dockerfile authoring/hardening, `.dockerignore`,
+    entrypoints, Compose, and local container smoke tests.
+  - **`/github-workflow`** owns 3-stage parallel GitHub Actions CI/CD workflows
+    (`.github/workflows/*.yml`), security scanners, `.github/dependabot.yml`,
+    `.trivyignore`, and `scripts/ci-local.sh`.
 
 ## Hard Rules
 
@@ -740,11 +745,10 @@ any backend or frontend repository.
   diverging-branch repos: `<deploy-branch>-v<YYYY.MM.DD>.<run_number>-<short_sha>`;
   never for new or Kubernetes-bound services.)*
 - **Registry-agnostic & least privilege:** Parameterize `IMAGE_REPO` in
-  workflow `env:` (e.g. Docker Hub `<org>/<app>`, `ghcr.io/<org>/<app>`, or
-  cloud registry) so switching registries is a 2-line change. Use a scoped
-  Read/Write token (or OIDC) in CI and a separate **Read-only** token /
-  `imagePullSecret` on Swarm hosts and Kubernetes clusters. Use an SLA-backed
-  registry for production.
+  workflow `env:` or `vars.IMAGE_REPO` (never derived from `secrets.*`, so
+  GitHub Actions never masks downstream outputs). Use a scoped Read/Write token
+  (or OIDC) in CI and a separate **Read-only** token / `imagePullSecret` on
+  Swarm hosts and Kubernetes clusters. Use an SLA-backed registry for production.
 - **No `latest`, no force-overwrites, no self-hosted prod runners:** Never push
   or deploy `latest`/`*-latest`, never `git tag -f` deployed prod tags, never
   tag before deploy verification passes, and never run self-hosted GitHub
@@ -775,18 +779,14 @@ any backend or frontend repository.
      (readiness checking critical DB/external dependencies).
    - **Static frontends:** Keep relative same-origin `/api/*` paths; inject
      `APP_VERSION` before build and emit `/version.json`.
-4. **Scaffold or update GitHub Actions CI** (from [references/VERSIONING.md](./references/VERSIONING.md)):
-   - Add `concurrency:` (`cancel-in-progress: false`) per environment.
-   - Run **Gitleaks** (`fetch-depth: 0`) + stack SAST/tests -> build locally ->
-     **Trivy** CVE gate (`CRITICAL,HIGH`, `exit-code: 1`, `ignore-unfixed: true`)
-     -> push with `sbom: true` and `provenance: mode=max` -> export
-     `IMAGE_REF=<repo>:<tag>@<digest>`.
-   - Pass dynamic values via `env:` / `envs:` (never interpolate raw
-     `${{ ... }}` inside shell `run:` / `script:`); pin third-party Actions to
-     full 40-char commit SHAs in production repos.
-   - Create and push the annotated Git tag **only after** deploy verification
-     passes.
-5. **Configure the target delivery adapter:**
+4. **Align CI/CD pipeline contract** (use **`/github-workflow`** to scaffold
+   `.github/workflows/workflow.yml`, `.github/dependabot.yml`, `.trivyignore`,
+   and `scripts/ci-local.sh`):
+   - Enforce parallel Stage 1 security gates -> single environment-agnostic
+     build + Trivy image CVE gate -> push with `sbom: true` &
+     `provenance: mode=max` -> immutable `IMAGE_REF` promotion -> post-verify
+     annotated Git tag.
+5. **Configure the target delivery adapter** (from [references/VERSIONING.md](./references/VERSIONING.md)):
    - **Swarm (6A):** Create `deployer/deploy-<service>.sh` from template with
      `--restart-max-attempts 0`, `--update-failure-action=rollback`, no
      unconditional `--publish-add`, pre-flight service check, strict
@@ -804,11 +804,11 @@ any backend or frontend repository.
 
 ## Verification
 
-Before finishing any CI/metadata/deployer change:
-1. Validate workflow YAML parses cleanly (`python3 -c 'import yaml, sys; yaml.safe_load(open(sys.argv[1]))' <workflow.yml>` or equivalent parser).
-2. Lint any Swarm deploy script with `bash -n <script>` and `shellcheck -S warning <script>`.
-3. Verify the deploy script rejects missing args, `latest`/`*-latest`, wrong prefixes, cross-repo refs, and malformed digests, and checks both `UpdateStatus.State` and `@sha256:` digest (via offline mocked test or inspection — report explicitly if not runtime-tested).
-4. Confirm zero plaintext secrets, real private IPs/hosts, raw `${{ }}` shell interpolations, or `BUILD_ENV` backend bakes were introduced.
+Before finishing any release-metadata or deployer change:
+1. Lint any Swarm deploy script with `bash -n <script>` and `shellcheck -S warning <script>`.
+2. Verify the deploy script rejects missing args, `latest`/`*-latest`, wrong prefixes, cross-repo refs, and malformed digests, and checks both `UpdateStatus.State` and `@sha256:` digest (via offline mocked test or inspection — report explicitly if not runtime-tested).
+3. Confirm `/health` returns `version` without DB calls, `/ready` checks critical dependencies, and static frontends emit `/version.json` with relative `/api/*` paths.
+4. Confirm zero plaintext secrets, real private IPs/hosts, `:latest` references, or `BUILD_ENV` backend bakes were introduced.
 ````
 
 ### 6.12 `~/.gemini/config/skills/release-versioning/references/VERSIONING.md`
@@ -915,205 +915,28 @@ identifier. Never invent a second version string.
 
 ---
 
-## 3. CI pipeline (GitHub Actions)
+## 3. CI pipeline contract (delegated to `/github-workflow`)
 
-Pipeline order (build and scan **once**, then promote the exact digest):
+Use **`/github-workflow`** (`skills/github-workflow/references/WORKFLOW.md`) to
+scaffold `.github/workflows/workflow.yml`, `.github/dependabot.yml`,
+`.trivyignore`, and `scripts/ci-local.sh`. Every pipeline must uphold this
+release contract:
 
-1. `concurrency:` per environment (`cancel-in-progress: false`) so two pushes
-   cannot deploy out of order.
-2. Checkout (`fetch-depth: 0` for secret scanning), **Gitleaks** secret scan,
-   and **SAST / unit tests**.
-3. Generate `RELEASE_TAG` (single canonical output).
-4. Build image locally (`load: true`, `push: false`) and run **Trivy** CVE scan
-   (`CRITICAL,HIGH`, `exit-code: 1` — vulnerable images are never pushed or
-   deployed).
-5. Push `<image-repo>:<RELEASE_TAG>` with **SBOM + provenance (`mode=max`)**
-   attestations and export `IMAGE_REF=<image-repo>:<RELEASE_TAG>@<digest>`.
-6. Promote `IMAGE_REF` through environments via the target delivery adapter
-   (**Section 6A** Swarm, **6B** Kubernetes/Argo CD, or **6C** Static CDN/Edge),
-   gated by GitHub Environment approvals for `production`.
-7. Create and push the annotated Git tag **only after deploy verification
-   succeeds**, then write the Step Summary.
-
-> **Action pinning & injection safety:** In production repos, pin third-party
-> Actions (especially `gitleaks-action`, `trivy-action`, and
-> `appleboy/ssh-action`) to full 40-char commit SHAs with a `# vX.Y.Z` comment.
-> Always pass dynamic values through `env:` / `envs:` rather than interpolating
-> `${{ ... }}` inside shell `run:` / `script:` blocks.
-
-Template (build-once + promote to Swarm; swap the deploy step for Section 6B
-when moving a repo to Kubernetes/Argo CD):
-
-```yaml
-name: Build & Deploy
-
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-
-env:
-  IMAGE_REPO: <image-repo>         # e.g. myorg/backend-api or ghcr.io/myorg/backend-api
-  RELEASE_TZ: UTC                  # override per team/repo, e.g. Asia/Jakarta
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      security-events: write
-    outputs:
-      release_tag: ${{ steps.version.outputs.release_tag }}
-      image_ref: ${{ steps.ref.outputs.image_ref }}
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Secret scan (Gitleaks)
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # Add stack-specific SAST (CodeQL / linter) and unit tests here.
-
-      - name: Generate version
-        id: version
-        run: |
-          COMMIT_DATE="$(TZ="${RELEASE_TZ:-UTC}" git show -s --date=format-local:%Y.%m.%d --format=%cd HEAD)"
-          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
-          RELEASE_TAG="v${COMMIT_DATE}.${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
-          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "Release tag: ${RELEASE_TAG}"
-
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Build image for vulnerability scan
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          load: true
-          push: false
-          tags: local/scan:${{ steps.version.outputs.release_tag }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          build-args: |
-            APP_VERSION=${{ steps.version.outputs.release_tag }}
-            GIT_SHA=${{ github.sha }}
-            GIT_REPO=${{ github.server_url }}/${{ github.repository }}
-
-      - name: Vulnerability scan (Trivy)
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: local/scan:${{ steps.version.outputs.release_tag }}
-          format: table
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: CRITICAL,HIGH
-
-      - uses: docker/login-action@v3
-        with:
-          # For GHCR: add `registry: ghcr.io`, `username: ${{ github.actor }}`,
-          # `password: ${{ secrets.GITHUB_TOKEN }}` (with `packages: write`).
-          username: ${{ secrets.REGISTRY_USER }}
-          password: ${{ secrets.REGISTRY_PASS }}
-
-      - name: Push image with SBOM & provenance
-        id: push
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          sbom: true
-          provenance: mode=max
-          tags: ${{ env.IMAGE_REPO }}:${{ steps.version.outputs.release_tag }}
-          cache-from: type=gha
-          build-args: |
-            APP_VERSION=${{ steps.version.outputs.release_tag }}
-            GIT_SHA=${{ github.sha }}
-            GIT_REPO=${{ github.server_url }}/${{ github.repository }}
-
-      - name: Export immutable image reference
-        id: ref
-        env:
-          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          IMAGE_REF="${IMAGE_REPO}:${RELEASE_TAG}@${DIGEST}"
-          echo "image_ref=${IMAGE_REF}" >> "$GITHUB_OUTPUT"
-          echo "Image ref: ${IMAGE_REF}"
-
-  deploy-staging:
-    needs: build
-    runs-on: ubuntu-latest
-    environment: staging
-    concurrency:
-      group: deploy-staging
-      cancel-in-progress: false
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-
-      # Adapter 6A (Docker Swarm) — replace with Adapter 6B for Kubernetes/Argo CD
-      - name: Deploy to Swarm (staging)
-        uses: appleboy/ssh-action@v1
-        env:
-          IMAGE_REF: ${{ needs.build.outputs.image_ref }}
-        with:
-          host: ${{ secrets.STAGING_HOST }}
-          port: ${{ secrets.STAGING_SSH_PORT }}     # omit or set 22 if default
-          username: ${{ secrets.STAGING_SSH_USER }}
-          key: ${{ secrets.STAGING_SSH_KEY }}
-          fingerprint: ${{ secrets.STAGING_SSH_FINGERPRINT }}
-          script_stop: true
-          envs: IMAGE_REF
-          script: |
-            <deployer-dir>/deploy-<service>.sh "$IMAGE_REF"
-
-      - name: Tag deployed commit
-        env:
-          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
-          IMAGE_REF: ${{ needs.build.outputs.image_ref }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
-            git tag -a "$RELEASE_TAG" -m "Released ${IMAGE_REF}"
-            git push origin "refs/tags/${RELEASE_TAG}"
-          fi
-
-      - name: Summary
-        env:
-          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
-          IMAGE_REF: ${{ needs.build.outputs.image_ref }}
-        run: |
-          {
-            echo "### Deployed \`${RELEASE_TAG}\` to \`staging\`"
-            echo "| | |"
-            echo "|---|---|"
-            echo "| Image | \`${IMAGE_REF}\` |"
-            echo "| Commit | \`${GITHUB_SHA}\` |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  deploy-production:
-    needs: [build, deploy-staging]
-    runs-on: ubuntu-latest
-    environment: production         # configure required reviewers in GitHub Settings
-    concurrency:
-      group: deploy-production
-      cancel-in-progress: false
-    permissions:
-      contents: write
-    steps:
-      # Same deploy adapter as staging, targeting production host/secrets
-      # (or GitOps PR to overlays/production/ in Section 6B), using the exact
-      # `${{ needs.build.outputs.image_ref }}` verified in staging.
-      - env:
-          IMAGE_REF: ${{ needs.build.outputs.image_ref }}
-        run: echo "Promote ${IMAGE_REF} to production"
-```
+1. **Stage 1 (parallel fail-fast gates):** Secret scan (full history), IaC/Dockerfile
+   config scan, SAST, stack transitive dependency audit, and optional unit tests.
+2. **Stage 2 (build once, scan, push immutable digest):** Fail-fast registry
+   login (`github.event_name != 'pull_request'`), generate deterministic
+   `RELEASE_TAG` from commit date, local build (`load: true`, `push: false`, no
+   `BUILD_ENV`), Trivy image CVE gate (`HIGH,CRITICAL`, `exit-code: "1"`), push
+   with `sbom: true` + `provenance: mode=max`, and export non-secret
+   `IMAGE_REF=<image-repo>:<RELEASE_TAG>@sha256:<digest>` (`IMAGE_REPO` must
+   never derive from `secrets.*`).
+3. **Stage 3 (promote & tag after verification):** Per-environment
+   `concurrency: { cancel-in-progress: false }`, deploy exact `IMAGE_REF` via
+   Adapter **6A** (Swarm), **6B** (Kubernetes/Argo CD), or **6C** (Static
+   CDN/Edge), create and push the annotated Git tag **only after** deploy
+   verification passes, and pass all dynamic values via `env:` / `envs:` (never
+   raw `${{ ... }}` inside shell scripts).
 
 ---
 
@@ -1390,4 +1213,646 @@ release) so image rollback never breaks against a migrated schema.
 - Don't let a deploy script run without an explicit tag/digest.
 - Don't put secrets, internal hostnames, or real IPs in this file; keep them in
   each repo's `GEMINI.md` / `AGENTS.md` / `CLAUDE.md` or CI secrets.
+````
+
+### 6.13 `~/.gemini/config/skills/github-workflow/SKILL.md`
+
+````markdown
+---
+name: github-workflow
+description: Designs, scaffolds, audits, and refactors security-first 3-stage GitHub Actions CI/CD pipelines (.github/workflows/*.yml), Dependabot configs (.github/dependabot.yml), time-bounded .trivyignore files, and local CI parity scripts (scripts/ci-local.sh) across Docker Swarm, Kubernetes + Argo CD GitOps, and static CDN/edge SPAs. Use when creating, parallelizing, hardening, or migrating GitHub Actions build/scan/deploy workflows, adding Dependabot, or setting up local pre-push security checks.
+---
+
+# Security-First 3-Stage GitHub Actions CI/CD (`/github-workflow`)
+
+Apply this skill whenever creating, auditing, parallelizing, or migrating a
+GitHub Actions CI/CD workflow (`.github/workflows/workflow.yml`), Dependabot
+configuration (`.github/dependabot.yml`), `.trivyignore`, or local pre-push
+parity script (`scripts/ci-local.sh`).
+
+- For full copy-ready templates (3-stage `.github/workflows/workflow.yml`,
+  Adapters 3A/3B/3C, `.github/dependabot.yml`, `.trivyignore`, and
+  `scripts/ci-local.sh`), read [references/WORKFLOW.md](./references/WORKFLOW.md).
+- Pair cleanly with the sibling skills rather than duplicating their rules:
+  - **`/dockerize`** owns Dockerfile authoring/hardening, `.dockerignore`,
+    entrypoints, Compose, and local container smoke tests.
+  - **`/release-versioning`** owns release tag/digest identity, OCI/`APP_VERSION`
+    metadata, `/health` + `/ready` + `/version.json`, Swarm `deploy-<service>.sh`,
+    and rollback / expand-and-contract DB migration contracts.
+
+## Pipeline Architecture (3 Stages — Build Once, Promote Digest)
+
+1. **Stage 1 (Parallel Security & Quality Gates — fail fast before any build):**
+   - `scan-secrets-iac`: TruffleHog full history + Trivy IaC/Dockerfile `config` scan.
+   - `scan-sast`: Opengrep language security ruleset.
+   - `scan-deps`: Stack transitive dependency vulnerability audit.
+   - `test` *(optional)*: Stack unit tests if a test suite exists.
+2. **Stage 2 (`build-and-push` — build once, scan image, push immutable digest):**
+   - Fail-fast registry login **first** (`if: github.event_name != 'pull_request'`).
+   - Deterministic tag `v<YYYY.MM.DD>.<run_number>-<short_sha>` from commit date.
+   - Local Buildx build (`load: true`, `push: false`, GHA cache, **no `BUILD_ENV`**).
+   - Trivy container image CVE gate (`HIGH,CRITICAL`, `ignore-unfixed: true`, `exit-code: "1"`).
+   - Push via Buildx (`push: true`, `sbom: true`, `provenance: mode=max`) -> export
+     non-secret `release_tag`, `image_ref` (`<repo>:<tag>@sha256:<digest>`), and `image_digest`.
+3. **Stage 3 (Independent Delivery Adapters + Post-Verify Git Tag):**
+   - **3A (Docker Swarm SSH):** SHA-pinned `appleboy/ssh-action` (`fingerprint` + `script_stop: true`) calling `<deployer-dir>/deploy-<service>.sh "$IMAGE_REF"`.
+   - **3B (Kubernetes + Argo CD GitOps, zero port 22):** update `k8s/apps/overlays/<env>/kustomization.yaml` (direct commit on `dev`, PR on `staging`/`production`).
+   - **3C (Static CDN / Edge SPA):** replace Stage 2 Docker build with static `dist/` + `/version.json` build; upload, purge entrypoints, verify `GET /version.json`.
+   - Push annotated Git tag **only after** deploy verification passes; write `$GITHUB_STEP_SUMMARY`.
+
+## Hard Rules
+
+1. **Least-privilege permissions & cloud-hosted runners:** Top-level
+   `permissions: { contents: read }`. Grant `contents: write` only on the job
+   that pushes tags or commits to the same repo. Never use self-hosted GitHub
+   Actions runners on production hosts (`ubuntu-latest` only).
+2. **No cross-job secret masking:** Store `IMAGE_REPO` in plain workflow `env:`
+   or a Repository/Org Variable (`vars.IMAGE_REPO`), **never** derived from
+   `secrets.*` — GitHub Actions blanks any job output containing a secret value.
+   *(Note: top-level workflow `env:` resolves repo/org `vars.*`, not
+   Environment-scoped `vars.*`.)*
+3. **No shell injection & pinned supply chain:** Never interpolate `${{ ... }}`
+   directly inside `run:` or `script:` blocks — always pass via `env:` / `envs:`.
+   Pin third-party Actions to full 40-char commit SHAs with `# vX.Y.Z` comments
+   (never `@main`; Dependabot updates SHA pins automatically). Pin Opengrep
+   binary version + SHA-256 and pin `opengrep-rules` to a commit SHA in prod.
+4. **Immutability & PR safety:** Never bake `BUILD_ENV` into backend images,
+   never push/deploy `:latest` or `*-latest`, never `git tag -f` / `git push -f`
+   deployed prod tags, and guard login/push/deploy jobs with
+   `github.event_name != 'pull_request'`.
+5. **Safe concurrency & zero-SSH K8s:** Per-environment
+   `concurrency: { group: deploy-<env>, cancel-in-progress: false }` +
+   `environment: <env>` (with required reviewers on `production`). Kubernetes
+   deploys use GitOps PRs only (zero inbound port 22).
+
+## Stack Parameterization Matrix (Stage 1)
+
+| Stack | Opengrep Ruleset (`opengrep-rules/`) | `scan-deps` (Transitive Audit) | Optional `test` Gate | Dependabot Ecosystem |
+| --- | --- | --- | --- | --- |
+| **.NET (C#)** | `csharp/lang/security` | `dotnet restore` + `dotnet list <sln-or-csproj> package --vulnerable --include-transitive` (fail if empty or `High\|Critical`) | `dotnet test --no-restore --configuration Release` | `nuget` |
+| **Node / TS / SPA** | `javascript/lang/security`, `typescript/lang/security` | `npm ci` + `npm audit --audit-level=high` *(or `pnpm audit`)* | `npm test` (headless) | `npm` |
+| **Python** | `python/lang/security` | `pip-audit` *(or `uv`)* | `pytest` | `pip` |
+| **Go** | `go/lang/security` | `govulncheck ./...` | `go test ./...` | `gomod` |
+| **Rust** | `rust/lang/security` | `cargo audit` | `cargo test` | `cargo` |
+| **Java** | `java/lang/security` | `trivy fs --scanners vuln --severity HIGH,CRITICAL --exit-code 1 .` | `mvn test` / `./gradlew test` | `maven` / `gradle` |
+| **PHP / Laravel** | `php/lang/security` | `composer audit --abandoned=report` (fail on high/critical) | `php artisan test` | `composer` |
+
+## Hard-Won Gotchas
+
+- **Opengrep Linux binary name:** Use `opengrep_linux_x86` (not `opengrep_manylinux_x86`, which 404s).
+- **TruffleHog full history:** Use `fetch-depth: 0`, `--results=verified,unknown` (catches internal/custom keys), and `base: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}`.
+- **`.NET` audit exit `0` trap:** `dotnet list ... --vulnerable --include-transitive` exits `0` even with CVEs — capture output, fail on empty output or zero `.sln`/`.slnx`/`.csproj` targets, and fail on `High|Critical`.
+- **`.trivyignore` safety:** Only pass `trivyignores: .trivyignore` when the file exists (keep a header-only `.trivyignore` or omit the option). Every ignored CVE must have a reason comment and expiry (`CVE-YYYY-NNNNN exp:YYYY-MM-DD`) and only cover unpatchable base OS libs (never app-layer CVEs).
+- **Exclude non-app folders:** Skip `graphify-out`, `ansible`, `scripts`, `deployer`, `docs`, `work` in Trivy `config` (`skip-dirs`) and Opengrep (`--exclude`).
+- **Adapter 3B (`kustomize`):** Do not assume `kustomize` is pre-installed on `ubuntu-latest` — install a pinned `kustomize` release or update `kustomization.yaml` via pre-installed `yq`.
+- **Dependabot LTS pinning:** Group `github-actions` updates into one weekly PR and add `ignore` (`version-update:semver-major`) for LTS runtimes/base images.
+
+## Procedure
+
+1. **Inspect the target repo first:** Detect stack, existing `.github/workflows/*`, test suite, branching model, target delivery adapter (**3A Swarm**, **3B K8s + Argo CD**, or **3C Static CDN/Edge**), and timezone preference (`UTC` default or `vars.RELEASE_TZ`).
+2. **Scaffold/update `.github/workflows/workflow.yml`** from [references/WORKFLOW.md](./references/WORKFLOW.md) using the matching Stage 1 stack cells and Stage 3 adapter(s).
+3. **Scaffold companion files** (only if missing or requested; never silently overwrite):
+   - `.github/dependabot.yml` (grouped Actions + stack ecosystem + Docker with LTS major ignores).
+   - `.trivyignore` (header-only template with expiry rule).
+   - `scripts/ci-local.sh` (local pre-push parity: Hadolint, TruffleHog, pinned Opengrep, transitive dep audit, Trivy `config` + `image`, cleanup trap; ensure `scripts/scan_output.txt` is gitignored).
+   - Target delivery adapter files per `/release-versioning`.
+
+## Verification
+
+Before finishing any workflow or companion-file change:
+1. **YAML syntax:** Parse `.github/workflows/*.yml` and `.github/dependabot.yml` (`python3 -c 'import yaml, sys; yaml.safe_load(open(sys.argv[1]))' <file>`; also run `actionlint` if installed).
+2. **Permissions & PR safety:** Confirm top-level `contents: read`, `contents: write` only on tag/PR jobs, and `github.event_name != 'pull_request'` on login/push/deploy.
+3. **Zero masking / injection / mutability bugs:** Confirm no job `outputs:` derives from `secrets.*`, zero raw `${{ ... }}` inside `run:`/`script:`, zero `:latest` or `BUILD_ENV` bakes, zero `git tag -f`, and `@sha256:` digest validation before deploy.
+4. **Supply-chain pins:** Confirm third-party Actions are SHA-pinned (or clearly marked for pinning before prod) and Opengrep binary + rules are pinned.
+5. **Script lint:** Run `bash -n` and `shellcheck -S warning` on `scripts/ci-local.sh` and any deploy script.
+````
+
+### 6.14 `~/.gemini/config/skills/github-workflow/references/WORKFLOW.md`
+
+````markdown
+# Security-First 3-Stage GitHub Actions Reference
+
+Copy-ready templates for `.github/workflows/workflow.yml`,
+`.github/dependabot.yml`, `.trivyignore`, and `scripts/ci-local.sh`.
+
+- Pair with `/dockerize` for Dockerfile, `.dockerignore`, and Compose hardening.
+- Pair with `/release-versioning` for OCI/`APP_VERSION` metadata, `/health` +
+  `/ready` + `/version.json`, Swarm `deploy-<service>.sh`, and rollback rules.
+
+---
+
+## 1. Required GitHub Secrets & Repository Variables
+
+### Secrets (least-privilege only)
+
+| Secret | Scope | Purpose |
+| --- | --- | --- |
+| `REGISTRY_USER` | Repo | Registry username/org (omit for GHCR `github.actor`) |
+| `REGISTRY_PASS` | Repo | Scoped **Read/Write** CI push token (never account password; omit for GHCR `GITHUB_TOKEN`) |
+| `SWARM_SSH_HOST`, `SWARM_SSH_USER`, `SWARM_SSH_KEY`, `SWARM_SSH_FINGERPRINT` *(+ optional `SWARM_SSH_PORT`)* | Environment (`dev`/`staging`/`production`) | **Adapter 3A (Swarm) only** — dedicated deploy key + verified host key fingerprint |
+| `GITOPS_TOKEN` *(or GitHub App `APP_ID` + `APP_PRIVATE_KEY`)* | Repo / Env | **Adapter 3B (K8s + Argo CD) only** — scoped `contents: write` + `pull_requests: write` on `<gitops-repo>` |
+| `EDGE_DEPLOY_TOKEN` *(or OIDC / scoped cloud key)* | Environment | **Adapter 3C (Static CDN/Edge) only** — scoped upload & cache-purge credential |
+
+### Variables (non-secret — prevents GitHub cross-job secret masking!)
+
+| Variable | Example | Purpose |
+| --- | --- | --- |
+| `IMAGE_REPO` | `myorg/backend-api` *(or `ghcr.io/myorg/backend-api`)* | Repo/Org variable (not Environment-scoped if referenced in top-level `env:`) |
+| `RELEASE_TZ` | `UTC` *(or team TZ, e.g. `Asia/Jakarta`)* | Timezone for commit-date portion of `RELEASE_TAG` |
+| `DEPLOYER_DIR` | `/home/deploy/deployer` | **Adapter 3A only** — remote Swarm deploy script folder |
+| `GITOPS_REPO` | `myorg/k8s-gitops` | **Adapter 3B only** — Argo CD manifest repository |
+
+---
+
+## 2. 3-Stage Workflow Template (`.github/workflows/workflow.yml`)
+
+Example shown for a `.NET 10` backend (swap Stage 1 cells using the Stack
+Parameterization Matrix in `SKILL.md` for Node/TS, Python, Go, Rust, Java, or
+PHP). Before using in production:
+
+1. Replace placeholder action version tags with full 40-char commit SHAs
+   (keeping the `# vX.Y.Z` trailing comment so Dependabot updates them).
+2. Pin `OPENGREP_VERSION`, `OPENGREP_SHA256`, and `OPENGREP_RULES_SHA`.
+3. Set `vars.IMAGE_REPO` (Repo/Org variable) and required Secrets.
+
+```yaml
+name: Build & Deploy
+
+on:
+  push:
+    branches: ["main"]
+  # Uncomment when team uses PRs (login, push, and deploy jobs are already PR-safe):
+  # pull_request:
+  #   branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Repo/Org variables only in top-level env (never derive IMAGE_REPO from secrets.*).
+  IMAGE_REPO: ${{ vars.IMAGE_REPO || 'myorg/backend-service' }}
+  RELEASE_TZ: ${{ vars.RELEASE_TZ || 'UTC' }}
+  OPENGREP_VERSION: v1.2.1
+  OPENGREP_SHA256: "<sha256-of-opengrep_linux_x86>"
+  OPENGREP_RULES_SHA: "<40-char-opengrep-rules-commit-sha>"
+  DOTNET_VERSION: "10.0.x"
+
+jobs:
+  # ==================== Stage 1: Parallel Security & Quality Gates ====================
+  scan-secrets-iac:
+    name: Scan Secrets & IaC (TruffleHog + Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for TruffleHog)
+        uses: actions/checkout@v7 # pin to 40-char SHA in prod
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (TruffleHog)
+        uses: trufflesecurity/trufflehog@v3 # MUST pin to 40-char SHA in prod (never @main)
+        with:
+          path: ./
+          base: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+          head: HEAD
+          extra_args: --results=verified,unknown
+
+      - name: IaC & Dockerfile config scan (Trivy)
+        uses: aquasecurity/trivy-action@v0.36.0 # pin to 40-char SHA in prod
+        with:
+          scan-type: config
+          scan-ref: .
+          skip-dirs: graphify-out,ansible,scripts,deployer,docs,work
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  scan-sast:
+    name: Scan SAST (Opengrep)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7 # pin to 40-char SHA in prod
+
+      - name: SAST scan (Opengrep)
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/opengrep \
+            "https://github.com/opengrep/opengrep/releases/download/${OPENGREP_VERSION}/opengrep_linux_x86"
+          if [[ "$OPENGREP_SHA256" != "<"* ]]; then
+            printf '%s  /tmp/opengrep\n' "$OPENGREP_SHA256" | sha256sum -c -
+          fi
+          chmod +x /tmp/opengrep
+          git init -q /tmp/opengrep-rules
+          git -C /tmp/opengrep-rules remote add origin https://github.com/opengrep/opengrep-rules.git
+          if [[ "$OPENGREP_RULES_SHA" != "<"* ]]; then
+            git -C /tmp/opengrep-rules fetch --depth 1 origin "$OPENGREP_RULES_SHA"
+            git -C /tmp/opengrep-rules checkout -q FETCH_HEAD
+          else
+            git -C /tmp/opengrep-rules fetch --depth 1 origin main
+            git -C /tmp/opengrep-rules checkout -q FETCH_HEAD
+          fi
+          /tmp/opengrep scan \
+            --config /tmp/opengrep-rules/csharp/lang/security \
+            --exclude "graphify-out" \
+            --exclude "ansible" \
+            --exclude "scripts" \
+            --exclude "deployer" \
+            --exclude "docs" \
+            --exclude "work" \
+            --severity ERROR \
+            --error \
+            .
+
+  scan-deps:
+    name: Audit Dependencies (Transitive CVEs)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7 # pin to 40-char SHA in prod
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6 # pin to 40-char SHA in prod
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore & transitive vulnerability audit
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          TARGETS=( *.sln *.slnx )
+          if [ "${#TARGETS[@]}" -eq 0 ]; then
+            TARGETS=( *.csproj )
+          fi
+          if [ "${#TARGETS[@]}" -eq 0 ]; then
+            echo "::error::No .sln, .slnx, or .csproj file found at repository root."
+            exit 1
+          fi
+          for TARGET in "${TARGETS[@]}"; do
+            echo "=== Auditing ${TARGET} ==="
+            dotnet restore "$TARGET"
+            OUT="$(dotnet list "$TARGET" package --vulnerable --include-transitive)"
+            echo "$OUT"
+            if [ -z "$OUT" ]; then
+              echo "::error::Empty output from dotnet list for ${TARGET}"
+              exit 1
+            fi
+            if echo "$OUT" | grep -qE "High|Critical"; then
+              echo "::error::High or Critical NuGet vulnerabilities detected in ${TARGET}!"
+              exit 1
+            fi
+          done
+
+  # ==================== Stage 2: Build Once, Scan Image & Push Digest ====================
+  build-and-push:
+    name: Build, Trivy Image Scan & Push (Immutable Digest)
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    needs: [scan-secrets-iac, scan-sast, scan-deps]
+    runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      image_ref: ${{ steps.ref.outputs.image_ref }}
+      image_digest: ${{ steps.push.outputs.digest }}
+
+    steps:
+      # Fail fast on expired/bad registry credentials before spending time building
+      - name: Log in to Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4 # pin to 40-char SHA in prod
+        with:
+          # For GHCR: add `registry: ghcr.io`, `username: ${{ github.actor }}`,
+          # `password: ${{ secrets.GITHUB_TOKEN }}` (and grant `packages: write` on this job).
+          username: ${{ secrets.REGISTRY_USER }}
+          password: ${{ secrets.REGISTRY_PASS }}
+
+      - name: Checkout repository
+        uses: actions/checkout@v7 # pin to 40-char SHA in prod
+
+      - name: Generate deterministic release tag
+        id: version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          COMMIT_DATE="$(TZ="${RELEASE_TZ:-UTC}" git show -s --date=format-local:%Y.%m.%d --format=%cd HEAD)"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          RELEASE_TAG="v${COMMIT_DATE}.${RUN_NUMBER}-${SHORT_SHA}"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Release tag: ${RELEASE_TAG}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4 # pin to 40-char SHA in prod
+
+      - name: Build environment-agnostic image locally (for Trivy scan)
+        uses: docker/build-push-action@v7 # pin to 40-char SHA in prod
+        with:
+          context: .
+          load: true
+          push: false
+          tags: local/scan:${{ steps.version.outputs.release_tag }}
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.release_tag }}
+            GIT_SHA=${{ github.sha }}
+            GIT_REPO=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Container image CVE scan (Trivy)
+        uses: aquasecurity/trivy-action@v0.36.0 # pin to 40-char SHA in prod
+        with:
+          image-ref: local/scan:${{ steps.version.outputs.release_tag }}
+          scan-type: image
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          # Keep a header-only .trivyignore in the repo (or omit this line if unused)
+          trivyignores: .trivyignore
+          exit-code: "1"
+
+      - name: Push scanned image with SBOM & provenance
+        id: push
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v7 # pin to 40-char SHA in prod
+        with:
+          context: .
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ env.IMAGE_REPO }}:${{ steps.version.outputs.release_tag }}
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.release_tag }}
+            GIT_SHA=${{ github.sha }}
+            GIT_REPO=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+
+      - name: Export immutable image reference
+        id: ref
+        if: github.event_name != 'pull_request'
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid or empty image digest: '${DIGEST}'"
+            exit 1
+          fi
+          IMAGE_REF="${IMAGE_REPO}:${RELEASE_TAG}@${DIGEST}"
+          echo "image_ref=${IMAGE_REF}" >> "$GITHUB_OUTPUT"
+          echo "Immutable ref: ${IMAGE_REF}"
+
+  # ==================== Stage 3A: Deploy to Docker Swarm & Tag ====================
+  # Swap this job for Stage 3B (Kubernetes + Argo CD GitOps) without touching Stage 1 or 2.
+  deploy-dev-swarm:
+    name: Deploy to Dev (Swarm) & Tag
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: dev
+    concurrency:
+      group: deploy-dev
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.build-and-push.outputs.release_tag }}
+      IMAGE_REF: ${{ needs.build-and-push.outputs.image_ref }}
+      DEPLOYER_DIR: ${{ vars.DEPLOYER_DIR || '/home/deploy/deployer' }}
+      SERVICE_SCRIPT: deploy-backend_api.sh
+
+    steps:
+      - name: Deploy immutable digest to Swarm
+        uses: appleboy/ssh-action@v1 # pin to 40-char SHA in prod
+        with:
+          host: ${{ secrets.SWARM_SSH_HOST }}
+          port: ${{ secrets.SWARM_SSH_PORT || 22 }}
+          username: ${{ secrets.SWARM_SSH_USER }}
+          key: ${{ secrets.SWARM_SSH_KEY }}
+          fingerprint: ${{ secrets.SWARM_SSH_FINGERPRINT }}
+          script_stop: true
+          envs: IMAGE_REF,DEPLOYER_DIR,SERVICE_SCRIPT
+          script: |
+            "${DEPLOYER_DIR}/${SERVICE_SCRIPT}" "${IMAGE_REF}"
+
+      - name: Checkout repository (for annotated git tag)
+        uses: actions/checkout@v7 # pin to 40-char SHA in prod
+
+      - name: Tag deployed commit (never force-overwrite)
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            git tag -a "$RELEASE_TAG" -m "Deployed to dev: ${IMAGE_REF}"
+            git push origin "refs/tags/${RELEASE_TAG}"
+          fi
+
+      - name: Summary
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          {
+            echo "### Deployed \`${RELEASE_TAG}\` to \`dev\` (Swarm)"
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Image | \`${IMAGE_REF}\` |"
+            echo "| Commit | \`${COMMIT_SHA}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+```
+
+---
+
+## 3. Alternative Stage 3 Adapters
+
+### Adapter 3B — Kubernetes + Argo CD GitOps (Zero Inbound Port 22)
+
+Updates `k8s/apps/overlays/<env>/kustomization.yaml` using `yq` (pre-installed
+on `ubuntu-latest`, avoiding unpinned `kustomize` installs) and opens a PR for
+`staging`/`production` (or commits directly for `dev`):
+
+```yaml
+  deploy-k8s-production:
+    name: Open Argo CD GitOps PR (production)
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [build-and-push] # add deploy-staging when promoting sequentially
+    runs-on: ubuntu-latest
+    environment: production # configure required reviewers in GitHub Settings
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ needs.build-and-push.outputs.release_tag }}
+      IMAGE_REF: ${{ needs.build-and-push.outputs.image_ref }}
+      IMAGE_DIGEST: ${{ needs.build-and-push.outputs.image_digest }}
+      OVERLAY_FILE: k8s/apps/overlays/production/kustomization.yaml
+    steps:
+      - name: Checkout GitOps repo
+        uses: actions/checkout@v7 # pin to 40-char SHA in prod
+        with:
+          repository: ${{ vars.GITOPS_REPO }}
+          token: ${{ secrets.GITOPS_TOKEN }}
+
+      - name: Pin immutable tag and digest in Kustomize overlay
+        run: |
+          set -euo pipefail
+          test -f "$OVERLAY_FILE"
+          yq -i '(.images[] | select(.name == strenv(IMAGE_REPO))).newTag = strenv(RELEASE_TAG)' "$OVERLAY_FILE"
+          yq -i '(.images[] | select(.name == strenv(IMAGE_REPO))).digest = strenv(IMAGE_DIGEST)' "$OVERLAY_FILE"
+          git diff --exit-code "$OVERLAY_FILE" && { echo "::error::No matching images[] entry for ${IMAGE_REPO} in ${OVERLAY_FILE}"; exit 1; } || true
+
+      - name: Open GitOps Pull Request for Argo CD
+        uses: peter-evans/create-pull-request@v7 # pin to 40-char SHA in prod
+        with:
+          token: ${{ secrets.GITOPS_TOKEN }}
+          branch: release/${{ env.RELEASE_TAG }}
+          title: "chore(prod): promote ${{ env.IMAGE_REPO }} to ${{ env.RELEASE_TAG }}"
+          body: "Promotes verified immutable digest `${{ env.IMAGE_REF }}` from commit `${{ github.sha }}`."
+          commit-message: "chore(prod): bump image to ${{ env.RELEASE_TAG }}"
+```
+
+*(Note: when using Adapter 3B without 3A, push the annotated Git tag on the
+first verified environment promotion or via a post-sync workflow.)*
+
+### Adapter 3C — Static Frontend SPA (CDN / Edge: ESA, Cloudflare Pages, S3+CloudFront)
+
+Replace Stage 2 Docker build/push with:
+1. Generate `RELEASE_TAG` (same commit-date formula), inject `APP_VERSION`,
+   build pure static `dist/` with relative `/api/*` API paths, and write
+   `dist/version.json` (`{"version":"<RELEASE_TAG>","revision":"<GIT_SHA>"}`).
+2. Upload `dist/` to the CDN/edge origin using a scoped token/OIDC credential.
+3. Purge cached entrypoints (`index.html`, `/version.json`).
+4. Verify `curl -fsS "https://${SITE_HOST}/version.json"` matches `RELEASE_TAG`
+   before pushing the annotated Git tag.
+
+---
+
+## 4. Companion File Templates
+
+### `.github/dependabot.yml`
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    ignore:
+      # Block noisy major bumps on LTS base images; upgrade intentionally.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # Add the repo's stack ecosystem (nuget, npm, pip, gomod, cargo, maven, gradle, composer):
+  - package-ecosystem: "nuget"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "Microsoft.*"
+        update-types: ["version-update:semver-major"]
+```
+
+### `.trivyignore`
+
+```text
+# Time-bounded Trivy CVE ignores (unpatchable base OS libs ONLY — never app-layer CVEs).
+# Required format:
+#   # Reason why unpatchable + tracking link
+#   CVE-YYYY-NNNNN exp:YYYY-MM-DD
+```
+
+### `scripts/ci-local.sh` (Local Pre-Push Parity — No Push, No Deploy)
+
+Ensure `scripts/scan_output.txt` is listed in `.gitignore`.
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Local pre-push CI parity script (read-only scans + local image build, no push/deploy).
+# Customize OPENGREP_RULESET and run_dep_audit() for your repo's stack.
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd -P)"
+cd "$REPO_ROOT"
+
+LOG_FILE="${SCRIPT_DIR}/scan_output.txt"
+exec > >(tee "$LOG_FILE") 2>&1
+
+CACHE_DIR="${HOME}/.cache/ci-local"
+OPENGREP_VERSION="${OPENGREP_VERSION:-v1.2.1}"
+OPENGREP_RULESET="${OPENGREP_RULESET:-csharp/lang/security}"
+LOCAL_IMAGE="local-ci-scan:$(date +%s)-$$"
+
+cleanup() {
+  docker image rm -f "$LOCAL_IMAGE" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+mkdir -p "$CACHE_DIR"
+
+echo "=== 1/6 Hadolint ==="
+if [ -f Dockerfile ]; then
+  docker run --rm --pull=always -i hadolint/hadolint < Dockerfile
+fi
+
+echo "=== 2/6 TruffleHog (full git history) ==="
+docker run --rm --pull=always -v "${REPO_ROOT}:/pwd:ro" \
+  trufflesecurity/trufflehog:latest filesystem /pwd --results=verified,unknown --fail
+
+echo "=== 3/6 Opengrep SAST ==="
+OPENGREP_BIN="${CACHE_DIR}/opengrep-${OPENGREP_VERSION}"
+if [ ! -x "$OPENGREP_BIN" ]; then
+  curl -fsSL -o "$OPENGREP_BIN" \
+    "https://github.com/opengrep/opengrep/releases/download/${OPENGREP_VERSION}/opengrep_linux_x86"
+  chmod +x "$OPENGREP_BIN"
+fi
+RULES_DIR="${CACHE_DIR}/opengrep-rules"
+if [ ! -d "${RULES_DIR}/.git" ]; then
+  git clone --depth 1 https://github.com/opengrep/opengrep-rules.git "$RULES_DIR"
+fi
+"$OPENGREP_BIN" scan \
+  --config "${RULES_DIR}/${OPENGREP_RULESET}" \
+  --exclude "graphify-out" --exclude "ansible" --exclude "scripts" \
+  --exclude "deployer" --exclude "docs" --exclude "work" \
+  --severity ERROR --error .
+
+echo "=== 4/6 Transitive Dependency Audit ==="
+# Replace with your stack's transitive audit command from SKILL.md (e.g. npm audit, pip-audit, govulncheck).
+echo "TODO: wire stack-specific transitive dependency audit here."
+
+echo "=== 5/6 Trivy IaC / Dockerfile Config Scan ==="
+docker run --rm --pull=always -v "${REPO_ROOT}:/src:ro" \
+  aquasec/trivy:latest config /src \
+  --skip-dirs /src/graphify-out,/src/ansible,/src/scripts,/src/deployer,/src/docs,/src/work \
+  --severity HIGH,CRITICAL --exit-code 1
+
+echo "=== 6/6 Local Docker Build + Trivy Image Scan ==="
+if [ -f Dockerfile ]; then
+  docker build --pull \
+    --build-arg APP_VERSION=local-dev \
+    --build-arg GIT_SHA="$(git rev-parse HEAD 2>/dev/null || echo unknown)" \
+    --build-arg GIT_REPO=local \
+    -t "$LOCAL_IMAGE" .
+  TRIVY_ARGS=(image --severity "HIGH,CRITICAL" --ignore-unfixed --exit-code 1)
+  if [ -f .trivyignore ]; then
+    TRIVY_ARGS+=(--ignorefile /src/.trivyignore)
+  fi
+  docker run --rm --pull=always \
+    -v /var/run/docker.sock:/var/run/docker.sock \
+    -v "${REPO_ROOT}:/src:ro" \
+    aquasec/trivy:latest "${TRIVY_ARGS[@]}" "$LOCAL_IMAGE"
+fi
+
+echo "All local CI checks passed."
+```
 ````

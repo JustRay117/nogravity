@@ -99,205 +99,28 @@ identifier. Never invent a second version string.
 
 ---
 
-## 3. CI pipeline (GitHub Actions)
+## 3. CI pipeline contract (delegated to `/github-workflow`)
 
-Pipeline order (build and scan **once**, then promote the exact digest):
+Use **`/github-workflow`** (`skills/github-workflow/references/WORKFLOW.md`) to
+scaffold `.github/workflows/workflow.yml`, `.github/dependabot.yml`,
+`.trivyignore`, and `scripts/ci-local.sh`. Every pipeline must uphold this
+release contract:
 
-1. `concurrency:` per environment (`cancel-in-progress: false`) so two pushes
-   cannot deploy out of order.
-2. Checkout (`fetch-depth: 0` for secret scanning), **Gitleaks** secret scan,
-   and **SAST / unit tests**.
-3. Generate `RELEASE_TAG` (single canonical output).
-4. Build image locally (`load: true`, `push: false`) and run **Trivy** CVE scan
-   (`CRITICAL,HIGH`, `exit-code: 1` — vulnerable images are never pushed or
-   deployed).
-5. Push `<image-repo>:<RELEASE_TAG>` with **SBOM + provenance (`mode=max`)**
-   attestations and export `IMAGE_REF=<image-repo>:<RELEASE_TAG>@<digest>`.
-6. Promote `IMAGE_REF` through environments via the target delivery adapter
-   (**Section 6A** Swarm, **6B** Kubernetes/Argo CD, or **6C** Static CDN/Edge),
-   gated by GitHub Environment approvals for `production`.
-7. Create and push the annotated Git tag **only after deploy verification
-   succeeds**, then write the Step Summary.
-
-> **Action pinning & injection safety:** In production repos, pin third-party
-> Actions (especially `gitleaks-action`, `trivy-action`, and
-> `appleboy/ssh-action`) to full 40-char commit SHAs with a `# vX.Y.Z` comment.
-> Always pass dynamic values through `env:` / `envs:` rather than interpolating
-> `${{ ... }}` inside shell `run:` / `script:` blocks.
-
-Template (build-once + promote to Swarm; swap the deploy step for Section 6B
-when moving a repo to Kubernetes/Argo CD):
-
-```yaml
-name: Build & Deploy
-
-on:
-  push:
-    branches: [main]
-  workflow_dispatch:
-
-env:
-  IMAGE_REPO: <image-repo>         # e.g. myorg/backend-api or ghcr.io/myorg/backend-api
-  RELEASE_TZ: UTC                  # override per team/repo, e.g. Asia/Jakarta
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      security-events: write
-    outputs:
-      release_tag: ${{ steps.version.outputs.release_tag }}
-      image_ref: ${{ steps.ref.outputs.image_ref }}
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Secret scan (Gitleaks)
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # Add stack-specific SAST (CodeQL / linter) and unit tests here.
-
-      - name: Generate version
-        id: version
-        run: |
-          COMMIT_DATE="$(TZ="${RELEASE_TZ:-UTC}" git show -s --date=format-local:%Y.%m.%d --format=%cd HEAD)"
-          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
-          RELEASE_TAG="v${COMMIT_DATE}.${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
-          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "Release tag: ${RELEASE_TAG}"
-
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Build image for vulnerability scan
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          load: true
-          push: false
-          tags: local/scan:${{ steps.version.outputs.release_tag }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          build-args: |
-            APP_VERSION=${{ steps.version.outputs.release_tag }}
-            GIT_SHA=${{ github.sha }}
-            GIT_REPO=${{ github.server_url }}/${{ github.repository }}
-
-      - name: Vulnerability scan (Trivy)
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: local/scan:${{ steps.version.outputs.release_tag }}
-          format: table
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: CRITICAL,HIGH
-
-      - uses: docker/login-action@v3
-        with:
-          # For GHCR: add `registry: ghcr.io`, `username: ${{ github.actor }}`,
-          # `password: ${{ secrets.GITHUB_TOKEN }}` (with `packages: write`).
-          username: ${{ secrets.REGISTRY_USER }}
-          password: ${{ secrets.REGISTRY_PASS }}
-
-      - name: Push image with SBOM & provenance
-        id: push
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          sbom: true
-          provenance: mode=max
-          tags: ${{ env.IMAGE_REPO }}:${{ steps.version.outputs.release_tag }}
-          cache-from: type=gha
-          build-args: |
-            APP_VERSION=${{ steps.version.outputs.release_tag }}
-            GIT_SHA=${{ github.sha }}
-            GIT_REPO=${{ github.server_url }}/${{ github.repository }}
-
-      - name: Export immutable image reference
-        id: ref
-        env:
-          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          IMAGE_REF="${IMAGE_REPO}:${RELEASE_TAG}@${DIGEST}"
-          echo "image_ref=${IMAGE_REF}" >> "$GITHUB_OUTPUT"
-          echo "Image ref: ${IMAGE_REF}"
-
-  deploy-staging:
-    needs: build
-    runs-on: ubuntu-latest
-    environment: staging
-    concurrency:
-      group: deploy-staging
-      cancel-in-progress: false
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-
-      # Adapter 6A (Docker Swarm) — replace with Adapter 6B for Kubernetes/Argo CD
-      - name: Deploy to Swarm (staging)
-        uses: appleboy/ssh-action@v1
-        env:
-          IMAGE_REF: ${{ needs.build.outputs.image_ref }}
-        with:
-          host: ${{ secrets.STAGING_HOST }}
-          port: ${{ secrets.STAGING_SSH_PORT }}     # omit or set 22 if default
-          username: ${{ secrets.STAGING_SSH_USER }}
-          key: ${{ secrets.STAGING_SSH_KEY }}
-          fingerprint: ${{ secrets.STAGING_SSH_FINGERPRINT }}
-          script_stop: true
-          envs: IMAGE_REF
-          script: |
-            <deployer-dir>/deploy-<service>.sh "$IMAGE_REF"
-
-      - name: Tag deployed commit
-        env:
-          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
-          IMAGE_REF: ${{ needs.build.outputs.image_ref }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
-            git tag -a "$RELEASE_TAG" -m "Released ${IMAGE_REF}"
-            git push origin "refs/tags/${RELEASE_TAG}"
-          fi
-
-      - name: Summary
-        env:
-          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
-          IMAGE_REF: ${{ needs.build.outputs.image_ref }}
-        run: |
-          {
-            echo "### Deployed \`${RELEASE_TAG}\` to \`staging\`"
-            echo "| | |"
-            echo "|---|---|"
-            echo "| Image | \`${IMAGE_REF}\` |"
-            echo "| Commit | \`${GITHUB_SHA}\` |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  deploy-production:
-    needs: [build, deploy-staging]
-    runs-on: ubuntu-latest
-    environment: production         # configure required reviewers in GitHub Settings
-    concurrency:
-      group: deploy-production
-      cancel-in-progress: false
-    permissions:
-      contents: write
-    steps:
-      # Same deploy adapter as staging, targeting production host/secrets
-      # (or GitOps PR to overlays/production/ in Section 6B), using the exact
-      # `${{ needs.build.outputs.image_ref }}` verified in staging.
-      - env:
-          IMAGE_REF: ${{ needs.build.outputs.image_ref }}
-        run: echo "Promote ${IMAGE_REF} to production"
-```
+1. **Stage 1 (parallel fail-fast gates):** Secret scan (full history), IaC/Dockerfile
+   config scan, SAST, stack transitive dependency audit, and optional unit tests.
+2. **Stage 2 (build once, scan, push immutable digest):** Fail-fast registry
+   login (`github.event_name != 'pull_request'`), generate deterministic
+   `RELEASE_TAG` from commit date, local build (`load: true`, `push: false`, no
+   `BUILD_ENV`), Trivy image CVE gate (`HIGH,CRITICAL`, `exit-code: "1"`), push
+   with `sbom: true` + `provenance: mode=max`, and export non-secret
+   `IMAGE_REF=<image-repo>:<RELEASE_TAG>@sha256:<digest>` (`IMAGE_REPO` must
+   never derive from `secrets.*`).
+3. **Stage 3 (promote & tag after verification):** Per-environment
+   `concurrency: { cancel-in-progress: false }`, deploy exact `IMAGE_REF` via
+   Adapter **6A** (Swarm), **6B** (Kubernetes/Argo CD), or **6C** (Static
+   CDN/Edge), create and push the annotated Git tag **only after** deploy
+   verification passes, and pass all dynamic values via `env:` / `envs:` (never
+   raw `${{ ... }}` inside shell scripts).
 
 ---
 

@@ -231,6 +231,8 @@ $PluginFiles = @(
   "skills\dockerize\SKILL.md",
   "skills\release-versioning\SKILL.md",
   "skills\release-versioning\references\VERSIONING.md",
+  "skills\github-workflow\SKILL.md",
+  "skills\github-workflow\references\WORKFLOW.md",
   "hooks\lib.mjs",
   "hooks\pre-tool.mjs",
   "hooks\post-tool.mjs",
@@ -249,7 +251,9 @@ $AllLooseFiles = @(
   "skills\review-now\SKILL.md",
   "skills\dockerize\SKILL.md",
   "skills\release-versioning\SKILL.md",
-  "skills\release-versioning\references\VERSIONING.md"
+  "skills\release-versioning\references\VERSIONING.md",
+  "skills\github-workflow\SKILL.md",
+  "skills\github-workflow\references\WORKFLOW.md"
 )
 
 $CoreLooseFiles = @(
@@ -262,7 +266,9 @@ $CoreLooseFiles = @(
   "skills\review-now\SKILL.md",
   "skills\dockerize\SKILL.md",
   "skills\release-versioning\SKILL.md",
-  "skills\release-versioning\references\VERSIONING.md"
+  "skills\release-versioning\references\VERSIONING.md",
+  "skills\github-workflow\SKILL.md",
+  "skills\github-workflow\references\WORKFLOW.md"
 )
 
 function Test-PluginDirHasExtraEntries {
@@ -271,7 +277,7 @@ function Test-PluginDirHasExtraEntries {
   if (($null -eq $item) -or (-not (Test-IsDirectoryEntry $item)) -or (Test-IsReparsePoint $BaseDir)) {
     return $false
   }
-  $knownDirs = @("assets", "rules", "skills", "hooks", "skills\init-agent-setup", "skills\graduate-gotchas", "skills\no-comments", "skills\review-now", "skills\dockerize", "skills\release-versioning", "skills\release-versioning\references")
+  $knownDirs = @("assets", "rules", "skills", "hooks", "skills\init-agent-setup", "skills\graduate-gotchas", "skills\no-comments", "skills\review-now", "skills\dockerize", "skills\release-versioning", "skills\release-versioning\references", "skills\github-workflow", "skills\github-workflow\references")
   $prefix = $BaseDir.TrimEnd("\", "/") + "\"
   $entries = @(Get-ChildItem -LiteralPath $BaseDir -Recurse -Force -ErrorAction SilentlyContinue)
   foreach ($e in $entries) {
@@ -363,7 +369,7 @@ if ($Plugin -and $Uninstall) {
       $removed++
     }
     if (-not $DryRun) {
-      foreach ($sub in @("skills\init-agent-setup", "skills\graduate-gotchas", "skills\no-comments", "skills\review-now", "skills\dockerize", "skills\release-versioning\references", "skills\release-versioning", "skills", "rules", "hooks", "assets", "")) {
+      foreach ($sub in @("skills\init-agent-setup", "skills\graduate-gotchas", "skills\no-comments", "skills\review-now", "skills\dockerize", "skills\release-versioning\references", "skills\release-versioning", "skills\github-workflow\references", "skills\github-workflow", "skills", "rules", "hooks", "assets", "")) {
         $d = if ($sub -eq "") { $PluginDst } else { Join-Path $PluginDst $sub }
         Remove-EmptyDirIfPresent $d
       }
@@ -493,6 +499,8 @@ if ($Uninstall) {
     Remove-EmptyDirIfPresent (Join-Path $Target "skills\dockerize")
     Remove-EmptyDirIfPresent (Join-Path $Target "skills\release-versioning\references")
     Remove-EmptyDirIfPresent (Join-Path $Target "skills\release-versioning")
+    Remove-EmptyDirIfPresent (Join-Path $Target "skills\github-workflow\references")
+    Remove-EmptyDirIfPresent (Join-Path $Target "skills\github-workflow")
   }
   $verFile = Join-Path $Target ".nogravity-version"
   if (($skipped -eq 0) -and (Test-Path -LiteralPath $verFile -PathType Leaf)) {

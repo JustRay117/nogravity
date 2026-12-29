@@ -199,7 +199,7 @@ test("install.sh: classic loose lifecycle, symlink/dangling transitions, migrati
     assert.equal(dry.status, 0, dry.stderr);
     assert.equal(fs.existsSync(target), false);
 
-    // 2. Full loose + --all install writes tarball version 9.9.9 and all 12 files
+    // 2. Full loose + --all install writes tarball version 9.9.9 and all 14 files
     const inst = runInstaller(script, ["--all", "--target", target]);
     assert.equal(inst.status, 0, inst.stderr);
     assert.equal(fs.readFileSync(path.join(target, ".nogravity-version"), "utf8").trim(), "9.9.9");
@@ -209,11 +209,13 @@ test("install.sh: classic loose lifecycle, symlink/dangling transitions, migrati
     assert.equal(fs.existsSync(path.join(target, "skills", "dockerize", "SKILL.md")), true);
     assert.equal(fs.existsSync(path.join(target, "skills", "release-versioning", "SKILL.md")), true);
     assert.equal(fs.existsSync(path.join(target, "skills", "release-versioning", "references", "VERSIONING.md")), true);
+    assert.equal(fs.existsSync(path.join(target, "skills", "github-workflow", "SKILL.md")), true);
+    assert.equal(fs.existsSync(path.join(target, "skills", "github-workflow", "references", "WORKFLOW.md")), true);
 
-    // 3. Idempotent re-run reports 0 new, 12 unchanged
+    // 3. Idempotent re-run reports 0 new, 14 unchanged
     const rerun = runInstaller(script, ["--all", "--target", target]);
     assert.equal(rerun.status, 0, rerun.stderr);
-    assert.match(rerun.stdout, /0 new, 0 replaced, 12 unchanged, 0 skipped/);
+    assert.match(rerun.stdout, /0 new, 0 replaced, 14 unchanged, 0 skipped/);
 
     // 4. All-skipped run from newer checkout must NOT clobber .nogravity-version
     const checkoutNew = path.join(root, "nogravity-10.0.0");
@@ -231,13 +233,15 @@ test("install.sh: classic loose lifecycle, symlink/dangling transitions, migrati
       "config/skills/dockerize/SKILL.md",
       "config/skills/release-versioning/SKILL.md",
       "config/skills/release-versioning/references/VERSIONING.md",
+      "config/skills/github-workflow/SKILL.md",
+      "config/skills/github-workflow/references/WORKFLOW.md",
     ]) {
       const f = path.join(checkoutNew, rel);
       fs.appendFileSync(f, "\n<!-- v10 -->\n", "utf8");
     }
     const skipAll = runInstaller(path.join(checkoutNew, "install.sh"), ["--all", "--target", target]);
     assert.equal(skipAll.status, 0, skipAll.stderr);
-    assert.match(skipAll.stdout, /0 new, 0 replaced, 0 unchanged, 12 skipped/);
+    assert.match(skipAll.stdout, /0 new, 0 replaced, 0 unchanged, 14 skipped/);
     assert.equal(
       fs.readFileSync(path.join(target, ".nogravity-version"), "utf8").trim(),
       "9.9.9",

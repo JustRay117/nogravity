@@ -13,7 +13,7 @@
 | **Agents lose context across sessions** | Maintains a rolling `HANDOVER.md` (<150 lines, updated in place with git staleness checks) so every new chat resumes cleanly. |
 | **Agents claim fixes without proving them** | Enforces inspect-before-assert rules and tracks edited code/config files via hooks, nudging once on `Stop` if changes aren't verified. |
 | **Agents repeat the same repo mistakes** | Auto-logs non-obvious recoveries as 1-line **Solved Gotchas**, then `/graduate-gotchas` turns repeatable traps into real tests, lint rules, or `check.sh` checks. |
-| **Silent logic bugs, comment slop, & flaky builds/releases** | Ships focused on-demand skills (`/review-now`, `/no-comments`, `/dockerize`, `/release-versioning`) that cost 0 tokens until invoked. |
+| **Silent logic bugs, comment slop, & flaky builds/releases** | Ships focused on-demand skills (`/review-now`, `/no-comments`, `/dockerize`, `/release-versioning`, `/github-workflow`) that cost 0 tokens until invoked. |
 | **Secret leaks & destructive commands** | Zero-dependency `PreToolUse` hooks block credentials in memory/rule writes, guard sensitive paths, and prompt before destructive commands or committing unreviewed skills. |
 | **Token bloat & polluted team repos** | Keeps core rules under ~9.8 KB (~12–14% of Antigravity's `always_on` budget), stays silent in third-party repos, and defaults to local-only git `info/exclude`. |
 
@@ -39,7 +39,8 @@ Loaded every session and prompt-cache friendly:
 | `/no-comments` | Audits diffs or selected files in a read-only pass to strip AI comment slop, dead commented-out code, and lazy suppressions while preserving legitimate directives/invariants. |
 | `/graduate-gotchas` | Audits accumulated prose gotchas and graduates mechanically checkable ones into deterministic tests, lint rules, or `check.sh`/`check.ps1` checks, then prunes redundant prose. |
 | `/dockerize` | Designs, audits, refactors, and verifies production-grade Dockerfiles, `.dockerignore` files, Compose files, and container CI builds across `.NET`, `Java`, `Go`, `Rust`, `Node/TS`, `Python`, and `PHP`. |
-| `/release-versioning` | Standardizes immutable container release tags (`v<YYYY.MM.DD>.<run>-<sha>@sha256:...`), GitHub Actions CI security/promotion pipelines, `/health` + `/ready` + `/version.json` contracts, and Swarm / K8s+Argo CD / static CDN deploy adapters. |
+| `/release-versioning` | Standardizes immutable container release tags (`v<YYYY.MM.DD>.<run>-<sha>@sha256:...`), registry least-privilege auth, OCI/`APP_VERSION` + `/health` + `/ready` + `/version.json` contracts, rollback rules, and Swarm / K8s+Argo CD / static CDN deploy adapters. |
+| `/github-workflow` | Designs and hardens 3-stage parallel GitHub Actions CI/CD workflows (TruffleHog, Trivy IaC/image, Opengrep SAST, transitive dep audit, SBOM + `provenance: mode=max`), `.github/dependabot.yml`, `.trivyignore`, and `scripts/ci-local.sh`. |
 
 ### 3. Deterministic Lifecycle Hooks (`hooks.json`, 0 prompt tokens)
 
@@ -65,16 +66,16 @@ Zero-dependency Node.js 18+ hooks that run out of band (fail open cleanly if `no
 
 ## Quick Install
 
-Pin installs to a release tag (e.g., `v1.7.0`) or download `.tar.gz`/`.zip` archives with `SHA256SUMS` from [Releases](https://github.com/JustRay117/nogravity/releases).
+Pin installs to a release tag (e.g., `v1.8.0`) or download `.tar.gz`/`.zip` archives with `SHA256SUMS` from [Releases](https://github.com/JustRay117/nogravity/releases).
 
 ### Native Antigravity Plugin (Recommended)
 
-Installs the 3 core rules, all 6 skills, and `hooks.json` as a single toggleable plugin under `plugins/nogravity/`.
+Installs the 3 core rules, all 7 skills, and `hooks.json` as a single toggleable plugin under `plugins/nogravity/`.
 
 **Via Antigravity CLI:**
 
 ```bash
-git clone --branch v1.7.0 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.8.0 --depth 1 https://github.com/JustRay117/nogravity.git
 agy plugin install ./nogravity
 ```
 
@@ -82,7 +83,7 @@ agy plugin install ./nogravity
 
 ```bash
 # Linux / macOS / WSL
-git clone --branch v1.7.0 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.8.0 --depth 1 https://github.com/JustRay117/nogravity.git
 cd nogravity
 ./install.sh --plugin --dry-run
 ./install.sh --plugin
@@ -90,7 +91,7 @@ cd nogravity
 
 ```powershell
 # Windows (PowerShell 5.1 or 7+)
-git clone --branch v1.7.0 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.8.0 --depth 1 https://github.com/JustRay117/nogravity.git
 Set-Location nogravity
 .\install.ps1 -Plugin -DryRun
 .\install.ps1 -Plugin
@@ -125,7 +126,7 @@ It inspects your repo and non-destructively scaffolds (excluded locally via git 
 - `.agents/skills/` — repo-specific repeatable runbooks.
 - `check.sh` / `check.ps1` — read-only syntax, symbol/type, and offline test verification script.
 
-From there, use `/review-now` before shipping tricky changes, `/no-comments` before committing, `/graduate-gotchas` when prose gotchas pile up, `/dockerize` for containers, and `/release-versioning` for CI/CD release & deploy pipelines.
+From there, use `/review-now` before shipping tricky changes, `/no-comments` before committing, `/graduate-gotchas` when prose gotchas pile up, `/dockerize` for containers, `/release-versioning` for version/deploy contracts, and `/github-workflow` for GitHub Actions CI/CD pipelines.
 
 ---
 

@@ -20,7 +20,7 @@ The hook scripts auto-detect the host client protocol at runtime:
 
 1. **Core rules** (Claude Code loads `~/.claude/rules/*.md` unconditionally when no `paths` frontmatter is set and ignores unknown frontmatter keys):
    ```bash
-   mkdir -p ~/.claude/rules ~/.claude/skills/init-agent-setup ~/.claude/skills/graduate-gotchas ~/.claude/skills/no-comments ~/.claude/skills/review-now ~/.claude/skills/dockerize ~/.claude/skills/release-versioning/references
+   mkdir -p ~/.claude/rules ~/.claude/skills/init-agent-setup ~/.claude/skills/graduate-gotchas ~/.claude/skills/no-comments ~/.claude/skills/review-now ~/.claude/skills/dockerize ~/.claude/skills/release-versioning/references ~/.claude/skills/github-workflow/references
    cp -i rules/handover.md rules/skills-policy.md rules/verification.md ~/.claude/rules/
    cp -i skills/init-agent-setup/SKILL.md ~/.claude/skills/init-agent-setup/
    cp -i skills/graduate-gotchas/SKILL.md ~/.claude/skills/graduate-gotchas/
@@ -29,6 +29,8 @@ The hook scripts auto-detect the host client protocol at runtime:
    cp -i skills/dockerize/SKILL.md ~/.claude/skills/dockerize/
    cp -i skills/release-versioning/SKILL.md ~/.claude/skills/release-versioning/
    cp -i skills/release-versioning/references/VERSIONING.md ~/.claude/skills/release-versioning/references/
+   cp -i skills/github-workflow/SKILL.md ~/.claude/skills/github-workflow/
+   cp -i skills/github-workflow/references/WORKFLOW.md ~/.claude/skills/github-workflow/references/
    ```
    *(Alternatively, append `adapters/AGENTS.core.md` to `~/.claude/CLAUDE.md`.)*
 
@@ -41,7 +43,7 @@ The hook scripts auto-detect the host client protocol at runtime:
 
 1. **Core rules & skills:**
    ```bash
-   mkdir -p ~/.codex ~/.agents/skills/init-agent-setup ~/.agents/skills/graduate-gotchas ~/.agents/skills/no-comments ~/.agents/skills/review-now ~/.agents/skills/dockerize ~/.agents/skills/release-versioning/references
+   mkdir -p ~/.codex ~/.agents/skills/init-agent-setup ~/.agents/skills/graduate-gotchas ~/.agents/skills/no-comments ~/.agents/skills/review-now ~/.agents/skills/dockerize ~/.agents/skills/release-versioning/references ~/.agents/skills/github-workflow/references
    cp -i adapters/AGENTS.core.md ~/.codex/AGENTS.md
    cp -i skills/init-agent-setup/SKILL.md ~/.agents/skills/init-agent-setup/
    cp -i skills/graduate-gotchas/SKILL.md ~/.agents/skills/graduate-gotchas/
@@ -50,6 +52,8 @@ The hook scripts auto-detect the host client protocol at runtime:
    cp -i skills/dockerize/SKILL.md ~/.agents/skills/dockerize/
    cp -i skills/release-versioning/SKILL.md ~/.agents/skills/release-versioning/
    cp -i skills/release-versioning/references/VERSIONING.md ~/.agents/skills/release-versioning/references/
+   cp -i skills/github-workflow/SKILL.md ~/.agents/skills/github-workflow/
+   cp -i skills/github-workflow/references/WORKFLOW.md ~/.agents/skills/github-workflow/references/
    ```
    *(If `~/.codex/AGENTS.md` already exists, append `adapters/AGENTS.core.md` instead of overwriting.)*
 
@@ -63,7 +67,7 @@ The hook scripts auto-detect the host client protocol at runtime:
 OpenCode natively reads `~/.config/opencode/AGENTS.md` and `~/.agents/skills/`:
 
 ```bash
-mkdir -p ~/.config/opencode ~/.agents/skills/init-agent-setup ~/.agents/skills/graduate-gotchas ~/.agents/skills/no-comments ~/.agents/skills/review-now ~/.agents/skills/dockerize ~/.agents/skills/release-versioning/references
+mkdir -p ~/.config/opencode ~/.agents/skills/init-agent-setup ~/.agents/skills/graduate-gotchas ~/.agents/skills/no-comments ~/.agents/skills/review-now ~/.agents/skills/dockerize ~/.agents/skills/release-versioning/references ~/.agents/skills/github-workflow/references
 cp -i adapters/AGENTS.core.md ~/.config/opencode/AGENTS.md
 cp -i skills/init-agent-setup/SKILL.md ~/.agents/skills/init-agent-setup/
 cp -i skills/graduate-gotchas/SKILL.md ~/.agents/skills/graduate-gotchas/
@@ -72,6 +76,8 @@ cp -i skills/review-now/SKILL.md ~/.agents/skills/review-now/
 cp -i skills/dockerize/SKILL.md ~/.agents/skills/dockerize/
 cp -i skills/release-versioning/SKILL.md ~/.agents/skills/release-versioning/
 cp -i skills/release-versioning/references/VERSIONING.md ~/.agents/skills/release-versioning/references/
+cp -i skills/github-workflow/SKILL.md ~/.agents/skills/github-workflow/
+cp -i skills/github-workflow/references/WORKFLOW.md ~/.agents/skills/github-workflow/references/
 ```
 
 *(If `~/.config/opencode/AGENTS.md` already exists, append `adapters/AGENTS.core.md` instead of overwriting. Runtime `hooks/*.mjs` adapters are currently scoped to Antigravity, Claude Code, and OpenAI Codex CLI; OpenCode uses the portable rules and skills layer.)*
@@ -82,7 +88,7 @@ cp -i skills/release-versioning/references/VERSIONING.md ~/.agents/skills/releas
 
 Cursor supports root `AGENTS.md` and `.agents/skills/` directly. For global or per-repo rule reuse:
 
-- Copy `adapters/AGENTS.core.md` into your project `AGENTS.md` (or User Rules), and copy `skills/init-agent-setup/SKILL.md`, `skills/graduate-gotchas/SKILL.md`, `skills/no-comments/SKILL.md`, `skills/review-now/SKILL.md`, `skills/dockerize/SKILL.md`, and `skills/release-versioning/` (`SKILL.md` + `references/VERSIONING.md`) into `.agents/skills/` when bootstrapping or auditing repos.
+- Copy `adapters/AGENTS.core.md` into your project `AGENTS.md` (or User Rules), and copy `skills/init-agent-setup/SKILL.md`, `skills/graduate-gotchas/SKILL.md`, `skills/no-comments/SKILL.md`, `skills/review-now/SKILL.md`, `skills/dockerize/SKILL.md`, `skills/release-versioning/` (`SKILL.md` + `references/VERSIONING.md`), and `skills/github-workflow/` (`SKILL.md` + `references/WORKFLOW.md`) into `.agents/skills/` when bootstrapping or auditing repos.
 - *(Runtime `hooks/*.mjs` adapters are currently scoped to Antigravity, Claude Code, and OpenAI Codex CLI; Cursor uses the portable rules and skills layer.)*
 
 ---
