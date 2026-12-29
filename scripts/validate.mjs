@@ -38,7 +38,14 @@ const ALLOWED_HOOK_EVENTS = new Set([
 ]);
 
 export const CORE_RULES = ["handover.md", "skills-policy.md", "verification.md"];
-export const CORE_SKILLS = ["dockerize", "graduate-gotchas", "init-agent-setup", "no-comments", "review-now"];
+export const CORE_SKILLS = [
+  "dockerize",
+  "graduate-gotchas",
+  "init-agent-setup",
+  "no-comments",
+  "release-versioning",
+  "review-now",
+];
 
 const FIXED_LF_FILES = [
   "install.sh",
@@ -163,6 +170,54 @@ function listSkillFilesRel(rootDir, subDir, errors = null) {
   return results.sort();
 }
 
+function listSkillSupportFilesRel(rootDir, subDir, errors = null) {
+  const base = path.join(rootDir, subDir);
+  if (!fs.existsSync(base)) return [];
+  let baseStat;
+  try {
+    baseStat = fs.lstatSync(base);
+  } catch {
+    return [];
+  }
+  if (baseStat.isSymbolicLink() || !baseStat.isDirectory()) return [];
+  const results = [];
+  function walk(absDir) {
+    for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+      const full = path.join(absDir, entry.name);
+      const rel = toPosix(path.relative(rootDir, full));
+      if (entry.isSymbolicLink()) {
+        if (errors) errors.push(`${rel}: symlinks are disallowed in repository`);
+        continue;
+      }
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile()) {
+        results.push(rel);
+      }
+    }
+  }
+  for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+    const entryAbs = path.join(base, entry.name);
+    if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+    for (const child of fs.readdirSync(entryAbs, { withFileTypes: true })) {
+      const childAbs = path.join(entryAbs, child.name);
+      const childRel = toPosix(path.relative(rootDir, childAbs));
+      if (child.isSymbolicLink()) {
+        if (child.name !== "SKILL.md" && errors) {
+          errors.push(`${childRel}: symlinks are disallowed in repository`);
+        }
+        continue;
+      }
+      if (child.isDirectory()) {
+        walk(childAbs);
+      } else if (child.isFile() && child.name !== "SKILL.md") {
+        results.push(childRel);
+      }
+    }
+  }
+  return results.sort();
+}
+
 function parseQuotedArray(text, startRegex, normalizeSlashes, errors, label) {
   const flags = startRegex.flags.includes("g") ? startRegex.flags : `${startRegex.flags}g`;
   const globalRe = new RegExp(startRegex.source, flags);
@@ -282,8 +337,10 @@ export function validateRepo({ rootDir, tag } = {}) {
   const testFiles = listFilesRel(root, "tests", { ext: ".mjs", errors });
   const pluginRuleFiles = listFilesRel(root, "rules", { ext: ".md", errors });
   const pluginSkillFiles = listSkillFilesRel(root, "skills", errors);
+  const pluginSkillSupportFiles = listSkillSupportFilesRel(root, "skills", errors);
   const configRuleFiles = listFilesRel(root, "config/rules", { ext: ".md", errors });
   const configSkillFiles = listSkillFilesRel(root, "config/skills", errors);
+  const configSkillSupportFiles = listSkillSupportFilesRel(root, "config/skills", errors);
 
   if (workflowFiles.length === 0) {
     errors.push("No workflow files found under .github/workflows/*.yml");
@@ -307,8 +364,10 @@ export function validateRepo({ rootDir, tag } = {}) {
       ...testFiles,
       ...pluginRuleFiles,
       ...pluginSkillFiles,
+      ...pluginSkillSupportFiles,
       ...configRuleFiles,
       ...configSkillFiles,
+      ...configSkillSupportFiles,
       ...(hasFile("check.sh") ? ["check.sh"] : []),
     ]),
   ];
@@ -512,6 +571,20 @@ export function validateRepo({ rootDir, tag } = {}) {
     }
   }
 
+  const pluginSupportRels = [...pluginSkillSupportFiles].sort();
+  const configSupportRels = configSkillSupportFiles.map((p) => p.replace(/^config\//, "")).sort();
+  if (JSON.stringify(pluginSupportRels) !== JSON.stringify(configSupportRels)) {
+    errors.push(
+      `skills/ support files mismatch config/skills/: ${JSON.stringify(pluginSupportRels)} vs ${JSON.stringify(configSupportRels)}`,
+    );
+  }
+  for (const rel of pluginSupportRels) {
+    const pB = `config/${rel}`;
+    if (hasFile(rel) && hasFile(pB) && Buffer.compare(readBuf(rel), readBuf(pB)) !== 0) {
+      errors.push(`${rel} drifted from ${pB}`);
+    }
+  }
+
   // 8. Verify installer file manifests (PLUGIN_FILES/$PluginFiles and ALL_LOOSE_FILES/$AllLooseFiles)
   const expectedPluginManifest = [
     "plugin.json",
@@ -519,10 +592,11 @@ export function validateRepo({ rootDir, tag } = {}) {
     ...listFilesRel(root, "assets", { recursive: true, errors }),
     ...pluginRuleFiles,
     ...pluginSkillFiles,
+    ...pluginSkillSupportFiles,
     ...hookFiles,
   ].sort();
 
-  const expectedLooseManifest = [...configRuleFiles, ...configSkillFiles]
+  const expectedLooseManifest = [...configRuleFiles, ...configSkillFiles, ...configSkillSupportFiles]
     .map((p) => p.replace(/^config\//, ""))
     .sort();
 

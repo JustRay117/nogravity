@@ -285,7 +285,22 @@ test("scripts/validate.mjs: catches 4-way sync drift, missing config/ core files
     assert.ok(res.errors.some((e) => e.includes("Missing required core rule in config/: config/rules/handover.md")));
     fs.writeFileSync(cfgHandover, origCfgHandover, "utf8");
 
-    // 3. Monolith Section 6 drift & duplicate block
+    // 3. Skill support file drift between skills/ and config/skills/
+    const refPath = path.join(dir, "skills", "release-versioning", "references", "VERSIONING.md");
+    const origRef = fs.readFileSync(refPath, "utf8");
+    fs.writeFileSync(refPath, `${origRef}\n<!-- ref drift -->\n`, "utf8");
+    res = validateRepo({ rootDir: dir });
+    assert.equal(res.ok, false);
+    assert.ok(
+      res.errors.some((e) =>
+        e.includes(
+          "skills/release-versioning/references/VERSIONING.md drifted from config/skills/release-versioning/references/VERSIONING.md",
+        ),
+      ),
+    );
+    fs.writeFileSync(refPath, origRef, "utf8");
+
+    // 4. Monolith Section 6 drift & duplicate block
     const docPath = path.join(dir, "ANTIGRAVITY-INIT-SETUP.md");
     const origDoc = fs.readFileSync(docPath, "utf8");
     const dupBlock = `${origDoc}\n### 6.99 \`~/.gemini/config/rules/graphify.md\`\n\n\`\`\`\`markdown\ndup\n\`\`\`\`\n`;
