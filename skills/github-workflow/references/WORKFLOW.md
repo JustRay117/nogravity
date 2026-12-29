@@ -15,8 +15,8 @@ Copy-ready templates for `.github/workflows/workflow.yml`,
 
 | Secret | Scope | Purpose |
 | --- | --- | --- |
-| `REGISTRY_USER` | Repo | Registry username/org (omit for GHCR `github.actor`) |
-| `REGISTRY_PASS` | Repo | Scoped **Read/Write** CI push token (never account password; omit for GHCR `GITHUB_TOKEN`) |
+| `REGISTRY_USER` | Repo | Docker Hub username/org by default (only omit if explicitly overriding to GHCR `github.actor`) |
+| `REGISTRY_PASS` | Repo | Scoped **Read/Write** Docker Hub Access Token by default (never account password; only omit if explicitly overriding to GHCR `GITHUB_TOKEN`) |
 | `SWARM_SSH_HOST`, `SWARM_SSH_USER`, `SWARM_SSH_KEY`, `SWARM_SSH_FINGERPRINT` *(+ optional `SWARM_SSH_PORT`)* | Environment (`dev`/`staging`/`production`) | **Adapter 3A (Swarm) only** — dedicated deploy key + verified host key fingerprint |
 | `GITOPS_TOKEN` *(or GitHub App `APP_ID` + `APP_PRIVATE_KEY`)* | Repo / Env | **Adapter 3B (K8s + Argo CD) only** — scoped `contents: write` + `pull_requests: write` on `<gitops-repo>` |
 | `EDGE_DEPLOY_TOKEN` *(or OIDC / scoped cloud key)* | Environment | **Adapter 3C (Static CDN/Edge) only** — scoped upload & cache-purge credential |
@@ -25,7 +25,7 @@ Copy-ready templates for `.github/workflows/workflow.yml`,
 
 | Variable | Example | Purpose |
 | --- | --- | --- |
-| `IMAGE_REPO` | `myorg/backend-api` *(or `ghcr.io/myorg/backend-api`)* | Repo/Org variable (not Environment-scoped if referenced in top-level `env:`) |
+| `IMAGE_REPO` | `myorg/backend-api` *(Docker Hub default)* | Repo/Org variable (not Environment-scoped if referenced in top-level `env:`) |
 | `RELEASE_TZ` | `UTC` *(or team TZ, e.g. `Asia/Jakarta`)* | Timezone for commit-date portion of `RELEASE_TAG` |
 | `DEPLOYER_DIR` | `/home/deploy/deployer` | **Adapter 3A only** — remote Swarm deploy script folder |
 | `GITOPS_REPO` | `myorg/k8s-gitops` | **Adapter 3B only** — Argo CD manifest repository |
@@ -183,12 +183,12 @@ jobs:
 
     steps:
       # Fail fast on expired/bad registry credentials before spending time building
-      - name: Log in to Container Registry
+      - name: Log in to Docker Hub
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v4 # pin to 40-char SHA in prod
         with:
-          # For GHCR: add `registry: ghcr.io`, `username: ${{ github.actor }}`,
-          # `password: ${{ secrets.GITHUB_TOKEN }}` (and grant `packages: write` on this job).
+          # Docker Hub is the default (no `registry:` needed).
+          # Only override with `registry: ghcr.io` (or ECR/etc.) if explicitly requested.
           username: ${{ secrets.REGISTRY_USER }}
           password: ${{ secrets.REGISTRY_PASS }}
 

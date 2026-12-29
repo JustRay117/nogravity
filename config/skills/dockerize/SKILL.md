@@ -66,7 +66,7 @@ Apply these when containerizing a project or auditing/refactoring a `Dockerfile`
 - Bind dev-only published ports to localhost (`127.0.0.1:<port>:<port>`) unless external access is required.
 - Never use `privileged: true` or mount `/var/run/docker.sock` without explicit justification; never hardcode secrets in `environment:` (use Compose `secrets:`, gitignored `env_file:`, or platform injection).
 - Pair `healthcheck:` with `depends_on: { <svc>: { condition: service_healthy } }` for startup ordering, and configure resource limits where supported.
-- In CI, pass explicit `--platform`, `--cache-from`/`--cache-to`, and `--sbom=true --provenance=mode=max` on release builds.
+- In CI, default push/publish targets to **Docker Hub (`<org>/<app>`)** unless the repo or user specifies another registry (e.g. GHCR/ECR); pass explicit `--platform`, `--cache-from`/`--cache-to`, and `--sbom=true --provenance=mode=max` on release builds.
 
 ## 3. Stack Quick Reference
 

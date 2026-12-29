@@ -14,7 +14,7 @@ Placeholders used below:
 
 | Placeholder | Meaning | Example |
 | --- | --- | --- |
-| `<image-repo>` | Container image repository (Docker Hub, GHCR, ECR, etc.) | `myorg/backend-api` *(or `ghcr.io/myorg/backend-api`)* |
+| `<image-repo>` | Container image repository (Docker Hub default; override for GHCR/ECR if needed) | `myorg/backend-api` |
 | `<env>` | Target environment | `dev`, `staging`, `production` |
 | `<service>` | Swarm service or Kubernetes workload name | `backend_api_core` |
 | `<deployer-dir>` | Folder on a Swarm server holding deploy scripts | `/home/deploy/deployer` |
@@ -84,10 +84,11 @@ identifier. Never invent a second version string.
 
 ### Container registry & least-privilege auth
 
-- **Registry-agnostic:** Keep `IMAGE_REPO` parameterized in workflow `env:`
-  (e.g. Docker Hub `<org>/<app>`, GHCR `ghcr.io/<org>/<app>`, AWS ECR, GAR, or
-  ACR Enterprise) so switching registries is a two-line change (`IMAGE_REPO` +
-  login step).
+- **Default to Docker Hub (`<org>/<app>`):** Use Docker Hub by default unless
+  the repo or user explicitly specifies another registry. Keep `IMAGE_REPO`
+  parameterized in workflow `env:` / `vars.IMAGE_REPO` so overriding to GHCR,
+  AWS ECR, GAR, or ACR Enterprise is a two-line change (`IMAGE_REPO` + login
+  step).
 - **Least privilege:**
   - CI secrets (`REGISTRY_USER`, `REGISTRY_PASS`, or OIDC federation) use a
     scoped **Read/Write** credential (never an account password).

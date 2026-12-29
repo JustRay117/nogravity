@@ -46,7 +46,9 @@ parity script (`scripts/ci-local.sh`).
    `permissions: { contents: read }`. Grant `contents: write` only on the job
    that pushes tags or commits to the same repo. Never use self-hosted GitHub
    Actions runners on production hosts (`ubuntu-latest` only).
-2. **No cross-job secret masking:** Store `IMAGE_REPO` in plain workflow `env:`
+2. **Default to Docker Hub & avoid cross-job secret masking:** Default to
+   **Docker Hub (`<org>/<app>`)** unless the repo or user explicitly specifies
+   another registry (e.g. GHCR/ECR). Store `IMAGE_REPO` in plain workflow `env:`
    or a Repository/Org Variable (`vars.IMAGE_REPO`), **never** derived from
    `secrets.*` — GitHub Actions blanks any job output containing a secret value.
    *(Note: top-level workflow `env:` resolves repo/org `vars.*`, not

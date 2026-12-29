@@ -625,7 +625,7 @@ Apply these when containerizing a project or auditing/refactoring a `Dockerfile`
 - Bind dev-only published ports to localhost (`127.0.0.1:<port>:<port>`) unless external access is required.
 - Never use `privileged: true` or mount `/var/run/docker.sock` without explicit justification; never hardcode secrets in `environment:` (use Compose `secrets:`, gitignored `env_file:`, or platform injection).
 - Pair `healthcheck:` with `depends_on: { <svc>: { condition: service_healthy } }` for startup ordering, and configure resource limits where supported.
-- In CI, pass explicit `--platform`, `--cache-from`/`--cache-to`, and `--sbom=true --provenance=mode=max` on release builds.
+- In CI, default push/publish targets to **Docker Hub (`<org>/<app>`)** unless the repo or user specifies another registry (e.g. GHCR/ECR); pass explicit `--platform`, `--cache-from`/`--cache-to`, and `--sbom=true --provenance=mode=max` on release builds.
 
 ## 3. Stack Quick Reference
 
@@ -744,11 +744,13 @@ frontend repository.
   URLs/secrets into backend images. *(Legacy Swarm Exception only for existing
   diverging-branch repos: `<deploy-branch>-v<YYYY.MM.DD>.<run_number>-<short_sha>`;
   never for new or Kubernetes-bound services.)*
-- **Registry-agnostic & least privilege:** Parameterize `IMAGE_REPO` in
-  workflow `env:` or `vars.IMAGE_REPO` (never derived from `secrets.*`, so
-  GitHub Actions never masks downstream outputs). Use a scoped Read/Write token
-  (or OIDC) in CI and a separate **Read-only** token / `imagePullSecret` on
-  Swarm hosts and Kubernetes clusters. Use an SLA-backed registry for production.
+- **Docker Hub default & least privilege:** Default to **Docker Hub
+  (`<org>/<app>`)** unless the repo or user explicitly specifies another
+  registry (e.g. GHCR/ECR). Parameterize `IMAGE_REPO` in workflow `env:` or
+  `vars.IMAGE_REPO` (never derived from `secrets.*`, so GitHub Actions never
+  masks downstream outputs). Use a scoped Read/Write Access Token (or OIDC) in
+  CI and a separate **Read-only** pull token / `imagePullSecret` on Swarm hosts
+  and Kubernetes clusters. Use an SLA-backed registry tier for production.
 - **No `latest`, no force-overwrites, no self-hosted prod runners:** Never push
   or deploy `latest`/`*-latest`, never `git tag -f` deployed prod tags, never
   tag before deploy verification passes, and never run self-hosted GitHub
@@ -830,7 +832,7 @@ Placeholders used below:
 
 | Placeholder | Meaning | Example |
 | --- | --- | --- |
-| `<image-repo>` | Container image repository (Docker Hub, GHCR, ECR, etc.) | `myorg/backend-api` *(or `ghcr.io/myorg/backend-api`)* |
+| `<image-repo>` | Container image repository (Docker Hub default; override for GHCR/ECR if needed) | `myorg/backend-api` |
 | `<env>` | Target environment | `dev`, `staging`, `production` |
 | `<service>` | Swarm service or Kubernetes workload name | `backend_api_core` |
 | `<deployer-dir>` | Folder on a Swarm server holding deploy scripts | `/home/deploy/deployer` |
@@ -900,10 +902,11 @@ identifier. Never invent a second version string.
 
 ### Container registry & least-privilege auth
 
-- **Registry-agnostic:** Keep `IMAGE_REPO` parameterized in workflow `env:`
-  (e.g. Docker Hub `<org>/<app>`, GHCR `ghcr.io/<org>/<app>`, AWS ECR, GAR, or
-  ACR Enterprise) so switching registries is a two-line change (`IMAGE_REPO` +
-  login step).
+- **Default to Docker Hub (`<org>/<app>`):** Use Docker Hub by default unless
+  the repo or user explicitly specifies another registry. Keep `IMAGE_REPO`
+  parameterized in workflow `env:` / `vars.IMAGE_REPO` so overriding to GHCR,
+  AWS ECR, GAR, or ACR Enterprise is a two-line change (`IMAGE_REPO` + login
+  step).
 - **Least privilege:**
   - CI secrets (`REGISTRY_USER`, `REGISTRY_PASS`, or OIDC federation) use a
     scoped **Read/Write** credential (never an account password).
@@ -1266,7 +1269,9 @@ parity script (`scripts/ci-local.sh`).
    `permissions: { contents: read }`. Grant `contents: write` only on the job
    that pushes tags or commits to the same repo. Never use self-hosted GitHub
    Actions runners on production hosts (`ubuntu-latest` only).
-2. **No cross-job secret masking:** Store `IMAGE_REPO` in plain workflow `env:`
+2. **Default to Docker Hub & avoid cross-job secret masking:** Default to
+   **Docker Hub (`<org>/<app>`)** unless the repo or user explicitly specifies
+   another registry (e.g. GHCR/ECR). Store `IMAGE_REPO` in plain workflow `env:`
    or a Repository/Org Variable (`vars.IMAGE_REPO`), **never** derived from
    `secrets.*` — GitHub Actions blanks any job output containing a secret value.
    *(Note: top-level workflow `env:` resolves repo/org `vars.*`, not
@@ -1347,8 +1352,8 @@ Copy-ready templates for `.github/workflows/workflow.yml`,
 
 | Secret | Scope | Purpose |
 | --- | --- | --- |
-| `REGISTRY_USER` | Repo | Registry username/org (omit for GHCR `github.actor`) |
-| `REGISTRY_PASS` | Repo | Scoped **Read/Write** CI push token (never account password; omit for GHCR `GITHUB_TOKEN`) |
+| `REGISTRY_USER` | Repo | Docker Hub username/org by default (only omit if explicitly overriding to GHCR `github.actor`) |
+| `REGISTRY_PASS` | Repo | Scoped **Read/Write** Docker Hub Access Token by default (never account password; only omit if explicitly overriding to GHCR `GITHUB_TOKEN`) |
 | `SWARM_SSH_HOST`, `SWARM_SSH_USER`, `SWARM_SSH_KEY`, `SWARM_SSH_FINGERPRINT` *(+ optional `SWARM_SSH_PORT`)* | Environment (`dev`/`staging`/`production`) | **Adapter 3A (Swarm) only** — dedicated deploy key + verified host key fingerprint |
 | `GITOPS_TOKEN` *(or GitHub App `APP_ID` + `APP_PRIVATE_KEY`)* | Repo / Env | **Adapter 3B (K8s + Argo CD) only** — scoped `contents: write` + `pull_requests: write` on `<gitops-repo>` |
 | `EDGE_DEPLOY_TOKEN` *(or OIDC / scoped cloud key)* | Environment | **Adapter 3C (Static CDN/Edge) only** — scoped upload & cache-purge credential |
@@ -1357,7 +1362,7 @@ Copy-ready templates for `.github/workflows/workflow.yml`,
 
 | Variable | Example | Purpose |
 | --- | --- | --- |
-| `IMAGE_REPO` | `myorg/backend-api` *(or `ghcr.io/myorg/backend-api`)* | Repo/Org variable (not Environment-scoped if referenced in top-level `env:`) |
+| `IMAGE_REPO` | `myorg/backend-api` *(Docker Hub default)* | Repo/Org variable (not Environment-scoped if referenced in top-level `env:`) |
 | `RELEASE_TZ` | `UTC` *(or team TZ, e.g. `Asia/Jakarta`)* | Timezone for commit-date portion of `RELEASE_TAG` |
 | `DEPLOYER_DIR` | `/home/deploy/deployer` | **Adapter 3A only** — remote Swarm deploy script folder |
 | `GITOPS_REPO` | `myorg/k8s-gitops` | **Adapter 3B only** — Argo CD manifest repository |
@@ -1515,12 +1520,12 @@ jobs:
 
     steps:
       # Fail fast on expired/bad registry credentials before spending time building
-      - name: Log in to Container Registry
+      - name: Log in to Docker Hub
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v4 # pin to 40-char SHA in prod
         with:
-          # For GHCR: add `registry: ghcr.io`, `username: ${{ github.actor }}`,
-          # `password: ${{ secrets.GITHUB_TOKEN }}` (and grant `packages: write` on this job).
+          # Docker Hub is the default (no `registry:` needed).
+          # Only override with `registry: ghcr.io` (or ECR/etc.) if explicitly requested.
           username: ${{ secrets.REGISTRY_USER }}
           password: ${{ secrets.REGISTRY_PASS }}
 

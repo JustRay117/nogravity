@@ -30,11 +30,13 @@ frontend repository.
   URLs/secrets into backend images. *(Legacy Swarm Exception only for existing
   diverging-branch repos: `<deploy-branch>-v<YYYY.MM.DD>.<run_number>-<short_sha>`;
   never for new or Kubernetes-bound services.)*
-- **Registry-agnostic & least privilege:** Parameterize `IMAGE_REPO` in
-  workflow `env:` or `vars.IMAGE_REPO` (never derived from `secrets.*`, so
-  GitHub Actions never masks downstream outputs). Use a scoped Read/Write token
-  (or OIDC) in CI and a separate **Read-only** token / `imagePullSecret` on
-  Swarm hosts and Kubernetes clusters. Use an SLA-backed registry for production.
+- **Docker Hub default & least privilege:** Default to **Docker Hub
+  (`<org>/<app>`)** unless the repo or user explicitly specifies another
+  registry (e.g. GHCR/ECR). Parameterize `IMAGE_REPO` in workflow `env:` or
+  `vars.IMAGE_REPO` (never derived from `secrets.*`, so GitHub Actions never
+  masks downstream outputs). Use a scoped Read/Write Access Token (or OIDC) in
+  CI and a separate **Read-only** pull token / `imagePullSecret` on Swarm hosts
+  and Kubernetes clusters. Use an SLA-backed registry tier for production.
 - **No `latest`, no force-overwrites, no self-hosted prod runners:** Never push
   or deploy `latest`/`*-latest`, never `git tag -f` deployed prod tags, never
   tag before deploy verification passes, and never run self-hosted GitHub

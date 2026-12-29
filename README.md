@@ -66,7 +66,7 @@ Zero-dependency Node.js 18+ hooks that run out of band (fail open cleanly if `no
 
 ## Quick Install
 
-Pin installs to a release tag (e.g., `v1.8.0`) or download `.tar.gz`/`.zip` archives with `SHA256SUMS` from [Releases](https://github.com/JustRay117/nogravity/releases).
+Pin installs to a release tag (e.g., `v1.8.1`) or download `.tar.gz`/`.zip` archives with `SHA256SUMS` from [Releases](https://github.com/JustRay117/nogravity/releases).
 
 ### Native Antigravity Plugin (Recommended)
 
@@ -75,7 +75,7 @@ Installs the 3 core rules, all 7 skills, and `hooks.json` as a single toggleable
 **Via Antigravity CLI:**
 
 ```bash
-git clone --branch v1.8.0 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.8.1 --depth 1 https://github.com/JustRay117/nogravity.git
 agy plugin install ./nogravity
 ```
 
@@ -83,7 +83,7 @@ agy plugin install ./nogravity
 
 ```bash
 # Linux / macOS / WSL
-git clone --branch v1.8.0 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.8.1 --depth 1 https://github.com/JustRay117/nogravity.git
 cd nogravity
 ./install.sh --plugin --dry-run
 ./install.sh --plugin
@@ -91,7 +91,7 @@ cd nogravity
 
 ```powershell
 # Windows (PowerShell 5.1 or 7+)
-git clone --branch v1.8.0 --depth 1 https://github.com/JustRay117/nogravity.git
+git clone --branch v1.8.1 --depth 1 https://github.com/JustRay117/nogravity.git
 Set-Location nogravity
 .\install.ps1 -Plugin -DryRun
 .\install.ps1 -Plugin
